@@ -263,6 +263,24 @@ const parseDeadline = (value: unknown): string | null => {
   return new Date(value).toISOString();
 };
 
+const REMIND_AS_OF = /^\d{4}-\d{2}-\d{2}$/;
+
+const parseRemindAsOf = (value: unknown): string | null => {
+  if (value === undefined) return null;
+  if (value === null) return null;
+  if (typeof value !== "string" || !REMIND_AS_OF.test(value))
+    throw new ApiException(400, "remind_as_of must be YYYY-MM-DD");
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  )
+    throw new ApiException(400, "remind_as_of must be YYYY-MM-DD");
+  return value;
+};
+
 const parseDescription = (value: unknown): string => {
   if (typeof value !== "string")
     throw new ApiException(400, "description must be a string");
@@ -1751,6 +1769,11 @@ export function createApp({
       : null;
     if (requestedUserId && !viewer)
       throw new ApiException(404, "user not found");
+    const remindAsOf = parseRemindAsOf(c.req.query("remind_as_of"));
+
+    const todosQuery = remindAsOf
+      ? sql`SELECT id, title, description, status, priority, due, assignee_ids, tags, approval_status, approval_reason, created_at, updated_at FROM public.todos WHERE list_id = ${list.id} AND deleted_at IS NULL AND status != 'done' AND due IS NOT NULL AND ((due AT TIME ZONE 'Asia/Tokyo')::date = (${remindAsOf}::date + INTERVAL '1 day')::date OR (due AT TIME ZONE 'Asia/Tokyo')::date < ${remindAsOf}::date) ORDER BY created_at, id`
+      : sql`SELECT id, title, description, status, priority, due, assignee_ids, tags, approval_status, approval_reason, created_at, updated_at FROM public.todos WHERE list_id = ${list.id} AND deleted_at IS NULL ORDER BY created_at, id`;
 
     const [
       usersResult,
@@ -1763,7 +1786,7 @@ export function createApp({
       notificationsResult,
     ] = await Promise.all([
       sql`SELECT id, name, created_at, notification_read_at FROM public.users WHERE list_id = ${list.id} ORDER BY created_at, id`,
-      sql`SELECT id, title, description, status, priority, due, assignee_ids, tags, approval_status, approval_reason, created_at, updated_at FROM public.todos WHERE list_id = ${list.id} AND deleted_at IS NULL ORDER BY created_at, id`,
+      todosQuery,
       sql`SELECT m.id, m.todo_id, m.user_id, m.body, m.created_at FROM public.memos m JOIN public.todos t ON t.id = m.todo_id WHERE t.list_id = ${list.id} AND t.deleted_at IS NULL ORDER BY m.created_at, m.id`,
       // 親TODOのソフト削除中は、復元までサブタスクも取得結果から隠す。
       sql`SELECT s.id, s.todo_id, s.title, s.status, s.priority, s.due, s.created_at, s.updated_at FROM public.subtasks s JOIN public.todos t ON t.id = s.todo_id WHERE t.list_id = ${list.id} AND t.deleted_at IS NULL ORDER BY s.created_at, s.id`,
@@ -1784,10 +1807,15 @@ export function createApp({
           LIMIT ${NOTIFICATION_LIMIT}`,
     ]);
 
+    const filteredTodoIds = remindAsOf
+      ? new Set(rowsOf<TodoRow>(todosResult).map((todo) => todo.id))
+      : null;
+
     // 添付情報はTODO単位とメモ単位に分けて集める。
     const attachmentsByTodo = new Map<string, Attachment[]>();
     const attachmentsByMemo = new Map<string, Attachment[]>();
     for (const row of rowsOf<AttachmentRow>(attachmentsResult)) {
+      if (filteredTodoIds && !filteredTodoIds.has(row.todo_id)) continue;
       const attachment = toCloudAttachment(row);
       const attended = attachmentsByTodo.get(row.todo_id);
       if (attended) attended.push(attachment);
@@ -1801,6 +1829,7 @@ export function createApp({
 
     const notesByTodo = new Map<string, Note[]>();
     for (const memo of rowsOf<MemoRow>(memosResult)) {
+      if (filteredTodoIds && !filteredTodoIds.has(memo.todo_id)) continue;
       const note: Note = {
         id: memo.id,
         text: memo.body,
@@ -1827,6 +1856,7 @@ export function createApp({
 
     const subtasksByTodo = new Map<string, Subtask[]>();
     for (const subtask of rowsOf<SubtaskRow>(subtasksResult)) {
+      if (filteredTodoIds && !filteredTodoIds.has(subtask.todo_id)) continue;
       const item = toCloudSubtask(
         subtask,
         subtaskMemosBySubtask.get(subtask.id) ?? [],
@@ -1859,6 +1889,11 @@ export function createApp({
       })),
       activities: rowsOf<ActivityRow>(activitiesResult)
         .reverse()
+        .filter(
+          (activity) =>
+            !filteredTodoIds ||
+            (activity.todo_id && filteredTodoIds.has(activity.todo_id)),
+        )
         .map((activity): Activity => ({
           id: activity.id,
           todoId: activity.todo_id,
@@ -1869,16 +1904,21 @@ export function createApp({
           after: activity.after,
           createdAt: toIso(activity.created_at),
         })),
-      notifications: rowsOf<NotificationRow>(notificationsResult).map(
-        (notification): Notification => ({
+      notifications: rowsOf<NotificationRow>(notificationsResult)
+        .filter(
+          (notification) =>
+            !filteredTodoIds ||
+            (notification.todo_id &&
+              filteredTodoIds.has(notification.todo_id)),
+        )
+        .map((notification): Notification => ({
           id: notification.id,
           todoId: notification.todo_id,
           userId: notification.actor_id,
           kind: notification.kind as NotificationKind,
           body: notification.body,
           createdAt: toIso(notification.created_at),
-        }),
-      ),
+        })),
     };
     return c.json(state);
   });
