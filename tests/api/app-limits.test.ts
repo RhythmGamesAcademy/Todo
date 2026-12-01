@@ -103,7 +103,7 @@ const makeStubDb = (counts: RowCounts, todoDeleted = false) => {
       return Promise.resolve(result([]));
     throw new Error(`unexpected query: ${text}`);
   }) as unknown as Sql;
-  const transact: Transact = async () => {};
+  const transact: Transact = async () => [];
   const transactGuarded: TransactGuarded = async (
     lockKey,
     statements,

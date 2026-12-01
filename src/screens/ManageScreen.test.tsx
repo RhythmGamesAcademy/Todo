@@ -166,25 +166,27 @@ describe("管理画面", () => {
     const user = userEvent.setup();
     const props = setup({
       state: {
-        ...base,
-        list: { ...base.list, webhookUrl: "https://example.com/old" },
+        ...state,
+        list: { ...state.list, webhookUrl: "https://example.com/old" },
       },
     });
-    render(<ManageScreen {...props} />);
 
-    const input = screen.getByLabelText(messages.manage.webhookLabel);
-    expect(input).toHaveValue("https://example.com/old");
+    const input = screen.getByLabelText(
+      messages.manage.webhookLabel,
+    ) as HTMLInputElement;
+    expect(input.value).toBe("https://example.com/old");
 
-    await user.click(
-      screen.getByRole("button", { name: messages.manage.saveWebhook }),
-    );
+    const form = input.closest("form") as HTMLElement;
+    const save = within(form).getByRole("button", {
+      name: messages.manage.save,
+    });
+
+    await user.click(save);
     expect(props.onUpdateWebhook).not.toHaveBeenCalled();
 
     await user.clear(input);
     await user.type(input, "https://example.com/new-hook");
-    await user.click(
-      screen.getByRole("button", { name: messages.manage.saveWebhook }),
-    );
+    await user.click(save);
 
     await waitFor(() =>
       expect(props.onUpdateWebhook).toHaveBeenCalledWith(
@@ -197,15 +199,16 @@ describe("管理画面", () => {
     const user = userEvent.setup();
     const props = setup({
       state: {
-        ...base,
-        list: { ...base.list, webhookUrl: "https://example.com/old" },
+        ...state,
+        list: { ...state.list, webhookUrl: "https://example.com/old" },
       },
     });
-    render(<ManageScreen {...props} />);
 
-    await user.clear(screen.getByLabelText(messages.manage.webhookLabel));
+    const input = screen.getByLabelText(messages.manage.webhookLabel);
+    const form = input.closest("form") as HTMLElement;
+    await user.clear(input);
     await user.click(
-      screen.getByRole("button", { name: messages.manage.saveWebhook }),
+      within(form).getByRole("button", { name: messages.manage.save }),
     );
 
     await waitFor(() =>
