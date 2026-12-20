@@ -25,18 +25,25 @@ interface Bucket {
 }
 
 // 無限成長を防ぐため、保持するキー数を絞る。
-const MAX_KEYS = 10_000;
+export const MAX_KEYS = 10_000;
 
 export function rateLimit(options: RateLimitOptions) {
   const buckets = new Map<string, Bucket>();
   return async (c: Context, next: Next): Promise<Response | void> => {
     const now = Date.now();
-    if (buckets.size > MAX_KEYS)
-      for (const [id, bucket] of buckets)
-        if (bucket.resetAt <= now) buckets.delete(id);
     const id = `${options.scope}:${options.key(c)}`;
     const bucket = buckets.get(id);
     if (!bucket || bucket.resetAt <= now) {
+      if (!bucket && buckets.size >= MAX_KEYS) {
+        // 上限に達した状態で新しいキーを追加するときは、まず期限切れを掃除し、
+        // それでも空きがなければ最も古いキーを捨てて保持数を MAX_KEYS 以下にする。
+        for (const [key, item] of buckets)
+          if (item.resetAt <= now) buckets.delete(key);
+        if (buckets.size >= MAX_KEYS) {
+          const oldest = buckets.keys().next().value;
+          if (oldest !== undefined) buckets.delete(oldest);
+        }
+      }
       buckets.set(id, { count: 1, resetAt: now + options.windowMs });
       await next();
       return;

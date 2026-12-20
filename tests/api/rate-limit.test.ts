@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
-import { clientIp, rateLimit } from "../../api/src/rate-limit.js";
+import { clientIp, MAX_KEYS, rateLimit } from "../../api/src/rate-limit.js";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -50,6 +50,40 @@ describe("rateLimit", () => {
     expect((await app.request("/r?k=a", { method: "POST" })).status).toBe(200);
     expect((await app.request("/r?k=a", { method: "POST" })).status).toBe(429);
     expect((await app.request("/r?k=b", { method: "POST" })).status).toBe(200);
+  });
+
+  it("保持するキー数が上限を超えず、上限到達時は最も古いキーを追い出す", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    try {
+      const app = new Hono();
+      app.use(
+        "/r",
+        rateLimit({
+          scope: "test",
+          max: 1,
+          windowMs: 60_000,
+          key: (c) => c.req.query("k") ?? "",
+        }),
+      );
+      app.post("/r", (c) => c.text("ok"));
+      for (let i = 0; i < MAX_KEYS; i += 1) {
+        const res = await app.request(`/r?k=${i}`, { method: "POST" });
+        expect(res.status).toBe(200);
+      }
+      // 上限に達しても既存キーの計数は維持される。
+      expect(
+        (await app.request(`/r?k=${MAX_KEYS - 1}`, { method: "POST" })).status,
+      ).toBe(429);
+      // 新しいキーは最古のキーを追い出し、保持数は増えない。
+      expect((await app.request("/r?k=new", { method: "POST" })).status).toBe(
+        200,
+      );
+      expect((await app.request("/r?k=0", { method: "POST" })).status).toBe(
+        200,
+      );
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("clientIp は x-forwarded-for の先頭を使う", () => {
