@@ -164,7 +164,7 @@ export function useBoard(
         const next = await fetchRevision(me.token);
         if (cancelled || !polling || next <= revision) return;
         const state = await fetchState(me.token, me.userId);
-        if (cancelled || state.list.revision < revision) return;
+        if (cancelled || !polling || state.list.revision < revision) return;
         revision = state.list.revision;
         setBoard({ phase: "ready", state, me });
       } catch (error) {

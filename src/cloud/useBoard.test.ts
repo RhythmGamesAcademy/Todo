@@ -293,6 +293,57 @@ describe("revision ポーリング", () => {
     expect(result.current.phase).toBe("login");
     expect(lost).toHaveBeenCalledTimes(1);
   });
+
+  it("load の失敗後に遅れて届いた tick の state でエラー画面を上書きしない", async () => {
+    const deferred = () => {
+      let resolve!: (reply: Reply) => void;
+      const promise = new Promise<Response>((done) => {
+        resolve = (reply) => done(respond(reply));
+      });
+      return { promise, resolve };
+    };
+    const loadReply = deferred();
+    const tickReply = deferred();
+    let stateCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (String(url).endsWith("/revision"))
+          return Promise.resolve(respond({ body: { revision: 1 } }));
+        stateCalls += 1;
+        if (stateCalls === 1)
+          return Promise.resolve(respond({ body: makeState(0) }));
+        if (stateCalls === 2) return loadReply.promise;
+        if (stateCalls === 3) return tickReply.promise;
+        throw new Error("unexpected fetch");
+      }),
+    );
+
+    const { result } = renderBoard();
+    await flush();
+    expect(result.current.phase).toBe("ready");
+
+    act(() => result.current.refresh());
+    await flush();
+    expect(stateCalls).toBe(2);
+
+    await advance(POLL_INTERVAL_MS);
+    expect(stateCalls).toBe(3);
+
+    await act(async () => {
+      loadReply.resolve({ status: 500, body: { error: "server error" } });
+      await Promise.resolve();
+    });
+    await flush();
+    expect(result.current.phase).toBe("error");
+
+    await act(async () => {
+      tickReply.resolve({ body: makeState(1) });
+      await Promise.resolve();
+    });
+    await flush();
+    expect(result.current.phase).toBe("error");
+  });
 });
 
 describe("セッション切れ", () => {
