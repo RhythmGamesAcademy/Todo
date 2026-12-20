@@ -254,9 +254,29 @@ const parseEnum = <T extends string>(
 
 const parseDeadline = (value: unknown): string | null => {
   if (value === null) return null;
+  if (typeof value !== "string" || !ISO_TIMESTAMP.test(value))
+    throw new ApiException(400, "deadline must be an ISO timestamp or null");
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [
+    31,
+    leapYear ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ];
   if (
-    typeof value !== "string" ||
-    !ISO_TIMESTAMP.test(value) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > daysInMonth[month - 1] ||
     Number.isNaN(Date.parse(value))
   )
     throw new ApiException(400, "deadline must be an ISO timestamp or null");
@@ -761,8 +781,22 @@ export function createApp({
       VALUES (${randomUUID()}, ${listId}, ${userId}, ${actorId}, ${todoId}, ${kind}, ${body})
     `;
 
+  const isPrivateIpv4 = (a: number, b: number): boolean => {
+    if (a === 10) return true;
+    if (a === 127) return true;
+    if (a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    return false;
+  };
+
   const isPrivateHostname = (hostname: string): boolean => {
-    const lower = hostname.toLowerCase();
+    let lower = hostname.toLowerCase();
+    if (lower.startsWith("[") && lower.endsWith("]"))
+      lower = lower.slice(1, -1);
+    lower = lower.replace(/\.+$/, "");
     if (
       lower === "localhost" ||
       lower.endsWith(".localhost") ||
@@ -774,17 +808,23 @@ export function createApp({
     const m = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
     if (m) {
       const [, a, b] = m.map(Number);
-      if (a === 10) return true;
-      if (a === 127) return true;
-      if (a === 0) return true;
-      if (a === 169 && b === 254) return true;
-      if (a === 172 && b >= 16 && b <= 31) return true;
-      if (a === 192 && b === 168) return true;
-      if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+      return isPrivateIpv4(a, b);
     }
-    // IPv6 loopback / ULA / link-local
-    if (lower === "::1" || lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd"))
-      return true;
+    if (lower.includes(":")) {
+      // URL.hostname は IPv6 を角括弧付き・正規化済みで返す。
+      // IPv4 射影アドレス (::ffff:7f00:1 など) は IPv4 と同じ範囲で判定する。
+      const mapped = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (mapped) {
+        const high = parseInt(mapped[1], 16);
+        const a = high >> 8;
+        const b = high & 0xff;
+        return isPrivateIpv4(a, b);
+      }
+      // グローバルユニキャスト (2000::/3) 以外の IPv6 は拒否する。
+      // これにより loopback (::1)、ULA (fc00::/7)、link-local (fe80::/10)
+      // などをまとめて除外する。
+      return !/^[23][0-9a-f]{3}:/.test(lower);
+    }
     return false;
   };
 

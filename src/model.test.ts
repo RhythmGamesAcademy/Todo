@@ -239,10 +239,14 @@ describe("直近の期限のアクセント", () => {
 });
 
 describe("cleanTags", () => {
-  it("前後の空白を除き、空要素と重複を落として順序を保つ", () => {
+  it("前後の空白を除き、空要素を拒否し、重複を落として順序を保つ", () => {
     expect(cleanTags(undefined)).toEqual({ tags: [], error: null });
     expect(cleanTags("申請")).toEqual({ tags: [], error: null });
     expect(cleanTags([" 申請 ", "", "申請", "会議"])).toEqual({
+      tags: [],
+      error: messages.tags.errorEmpty,
+    });
+    expect(cleanTags([" 申請 ", "申請", "会議"])).toEqual({
       tags: ["申請", "会議"],
       error: null,
     });

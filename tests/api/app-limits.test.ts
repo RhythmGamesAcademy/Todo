@@ -175,6 +175,17 @@ const postJson = (
     body: JSON.stringify(body),
   });
 
+const patchJson = (
+  app: ReturnType<typeof createApp>,
+  path: string,
+  body: Record<string, unknown>,
+) =>
+  app.request(path, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
 const makeMultipartMemo = (): FormData => {
   const pngBytes = new ArrayBuffer(8);
   new Uint8Array(pngBytes).set([
@@ -492,4 +503,64 @@ describe("行作成のレート制限(監査 M-004)", () => {
     expect(created).toBe(120);
     expect(lastStatus).toBe(429);
   });
+});
+
+describe("入力検証", () => {
+  const makeApp = () =>
+    createApp(makeStubDb({ todos: 0, subtasks: 0, memos: 0, subtaskMemos: 0 }));
+
+  it.each([
+    "http://[::1]/hook",
+    "http://[fe80::1]/hook",
+    "http://[fd00::1]/hook",
+    "http://[::ffff:127.0.0.1]/hook",
+    "http://localhost./hook",
+  ])("webhookUrl がプライベートな宛先 %s なら400", async (webhookUrl) => {
+    const app = makeApp();
+    const res = await patchJson(app, `/api/lists/${TOKEN}`, { webhookUrl });
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toMatchObject({
+      error: "webhookUrl must be a public URL",
+    });
+  });
+
+  it("webhookUrl が公開 URL なら受け付ける", async () => {
+    const app = makeApp();
+    for (const webhookUrl of [
+      "https://example.com/hook",
+      "https://[2606:4700:4700::1111]/hook",
+    ]) {
+      const res = await patchJson(app, `/api/lists/${TOKEN}`, { webhookUrl });
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it.each([
+    "2026-04-31T00:00:00Z",
+    "2026-02-30T00:00:00Z",
+    "2026-02-29T00:00:00Z",
+    "2026-13-01T00:00:00Z",
+  ])("存在しない暦日の deadline %s は400", async (deadline) => {
+    const app = makeApp();
+    const res = await postJson(app, `/api/lists/${TOKEN}/todos`, {
+      ...TODO_BODY,
+      deadline,
+    });
+    expect(res.status).toBe(400);
+    await expect(res.json()).resolves.toMatchObject({
+      error: "deadline must be an ISO timestamp or null",
+    });
+  });
+
+  it.each(["2024-02-29T00:00:00Z", "2026-04-30T00:00:00Z"])(
+    "有効な暦日の deadline %s は受け付ける",
+    async (deadline) => {
+      const app = makeApp();
+      const res = await postJson(app, `/api/lists/${TOKEN}/todos`, {
+        ...TODO_BODY,
+        deadline,
+      });
+      expect(res.status).toBe(201);
+    },
+  );
 });

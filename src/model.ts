@@ -330,7 +330,7 @@ export const validDate = (x: unknown): x is string =>
 
 /**
  * 入力 UI 用のタグ正規化。api/src/domain.ts の parseTags と同じ規則
- * (前後空白の除去・重複排除・最大個数/長さ)だが、API の 400 ではなく
+ * (前後空白の除去・空要素の拒否・重複排除・最大個数/長さ)だが、API の 400 ではなく
  * エラーメッセージを返す。
  */
 export function cleanTags(value: unknown): {
@@ -345,7 +345,7 @@ export function cleanTags(value: unknown): {
     if (typeof item !== "string")
       return { tags: [], error: messages.tags.errorLength };
     const tag = item.trim();
-    if (!tag) continue;
+    if (!tag) return { tags: [], error: messages.tags.errorEmpty };
     if (tag.length > MAX_TAG_LENGTH)
       return { tags: [], error: messages.tags.errorLength };
     if (!tags.includes(tag)) tags.push(tag);

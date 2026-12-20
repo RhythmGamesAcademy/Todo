@@ -158,6 +158,7 @@ export const messages = {
     max: (count: number) => count + " / 5",
     errorCount: "タグは5個までです。",
     errorLength: "タグは20文字以内で入力してください。",
+    errorEmpty: "空のタグは追加できません。",
     requestTag: REQUEST_TAG_LABEL,
   },
   approval: {
