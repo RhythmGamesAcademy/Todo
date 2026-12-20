@@ -1567,6 +1567,96 @@ describeDb("添付のリスト予算", () => {
     }
   });
 
+  it("todo更新時に webhook が設定されていれば dispatch する", async () => {
+    const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      fetchCalls.push({ url: String(input), init });
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    try {
+      const created = await app.request("/api/lists", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Webhook update", name: "あき" }),
+      });
+      const { token: updateToken } = (await created.json()) as {
+        token: string;
+      };
+
+      await app.request(`/api/lists/${updateToken}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ webhookUrl: "https://example.com/hook" }),
+      });
+
+      const state = (await (
+        await app.request(`/api/lists/${updateToken}`)
+      ).json()) as { users: Array<{ id: string }> };
+      const actorId = state.users[0].id;
+
+      const todoRes = await app.request(`/api/lists/${updateToken}/todos`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: "Webhook対象",
+          status: "todo",
+          priority: "medium",
+        }),
+      });
+      const todoBody = (await todoRes.json()) as { id: string };
+
+      const patchRes = await app.request(
+        `/api/lists/${updateToken}/todos/${todoBody.id}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            title: "更新後",
+            status: "doing",
+            userId: actorId,
+          }),
+        },
+      );
+      expect(patchRes.status).toBe(200);
+
+      await new Promise((r) => setTimeout(r, 50));
+      const updateCall = fetchCalls.find((c) => {
+        if (c.url !== "https://example.com/hook") return false;
+        const payload = JSON.parse(String(c.init?.body));
+        return payload.event === "todo.updated";
+      });
+      expect(updateCall).toBeTruthy();
+      const payload = JSON.parse(String(updateCall?.init?.body));
+      expect(payload.list).toEqual({
+        id: expect.any(String),
+        title: "Webhook update",
+      });
+      expect(payload.list).not.toHaveProperty("token");
+      expect(payload.todo.id).toBe(todoBody.id);
+      expect(payload.todo.title).toBe("更新後");
+      expect(payload.todo.status).toBe("doing");
+      expect(payload.actorUserId).toBe(actorId);
+      expect(payload.changes).toEqual(
+        expect.arrayContaining([
+          { field: "title", before: "Webhook対象", after: "更新後" },
+          { field: "status", before: "todo", after: "doing" },
+        ]),
+      );
+
+      const callsBeforeNoop = fetchCalls.length;
+      await app.request(`/api/lists/${updateToken}/todos/${todoBody.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "更新後", userId: actorId }),
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      expect(fetchCalls.length).toBe(callsBeforeNoop);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("合計バイト数が上限を超えるとTODO単位でもメモ経由でも400", async () => {
     const res = await postTxt("予算超過");
     expect(res.status).toBe(400);

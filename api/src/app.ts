@@ -1256,6 +1256,21 @@ export function createApp({
             ),
           );
     await transact(statements);
+    await dispatchWebhook(list.webhook_url, "todo.updated", {
+      list: { id: list.id, title: list.title },
+      todo: {
+        id: row.id,
+        title: patch.title ?? before.title,
+        description: patch.description ?? before.description,
+        deadline: nextDeadline,
+        status: patch.status ?? before.status,
+        priority: patch.priority ?? before.priority,
+        assigneeIds: nextAssigneeIds,
+        tags: nextTags,
+      },
+      changes,
+      actorUserId: userId,
+    });
     return c.json({ revision: await readRevision(list.id) });
   });
 
