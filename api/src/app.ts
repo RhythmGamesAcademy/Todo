@@ -1111,7 +1111,7 @@ export function createApp({
               title,
             ),
           );
-    await transact(statements);
+    await transactWithinRowLimit(list.id, statements, 0, "todo");
     await dispatchWebhook(list.webhook_url, "todo.created", {
       list: { id: list.id, title: list.title },
       todo: {
