@@ -109,6 +109,46 @@ test("検索を入力すると、該当するTODOだけが表示される", asyn
   await expect(page.locator("#list-heading")).toContainText("3");
 });
 
+test("スマートフォン幅でも一覧と操作欄が画面内に収まる", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openBoard(page, {
+    todos: [
+      seed("イベントの実行", {
+        description: "イベントを企画する",
+        deadline: "2026-11-10T23:59:00+09:00",
+        priority: "high",
+        status: "doing",
+      }),
+    ],
+  });
+  await expect(detailButton(page, "イベントの実行")).toBeVisible();
+
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const layout = await page.evaluate(() => ({
+      viewport: window.innerWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      controlsRight: Math.ceil(
+        document.querySelector(".list-controls")!.getBoundingClientRect().right,
+      ),
+      layoutSwitchRight: Math.ceil(
+        document.querySelector(".layout-switch")!.getBoundingClientRect().right,
+      ),
+      headerToolsRight: Math.ceil(
+        document.querySelector(".header-tools")!.getBoundingClientRect().right,
+      ),
+      cardRight: Math.ceil(
+        document.querySelector(".todo-card")!.getBoundingClientRect().right,
+      ),
+    }));
+    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.viewport);
+    expect(layout.controlsRight).toBeLessThanOrEqual(layout.viewport);
+    expect(layout.layoutSwitchRight).toBeLessThanOrEqual(layout.viewport);
+    expect(layout.headerToolsRight).toBeLessThanOrEqual(layout.viewport);
+    expect(layout.cardRight).toBeLessThanOrEqual(layout.viewport);
+  }
+});
+
 test("通信エラーが起きても、再試行でボードに復帰できる", async ({ page }) => {
   const { mock } = await openBoard(page, { todos: [seed("牛乳を買う")] });
 

@@ -649,6 +649,72 @@ describe("利用者の操作", () => {
     ).toBeNull();
   });
 
+  it("サブタスクを並べ替えの選択に応じて並べ替える", async () => {
+    ready([
+      task({
+        subtasks: [
+          subtask({
+            id: "low",
+            title: "低",
+            priority: "low",
+            deadline: null,
+            createdAt: "2026-10-01T00:00:00.000Z",
+          }),
+          subtask({
+            id: "high",
+            title: "高",
+            priority: "high",
+            deadline: "2026-10-30T00:00:00.000Z",
+            createdAt: "2026-10-02T00:00:00.000Z",
+          }),
+          subtask({
+            id: "medium",
+            title: "中",
+            priority: "medium",
+            deadline: "2026-10-20T00:00:00.000Z",
+            createdAt: "2026-10-03T00:00:00.000Z",
+          }),
+        ],
+      }),
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(
+      screen.getByRole("button", { name: "授業の課題の詳細を開く" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    const list = within(dialog).getByRole("list", {
+      name: messages.subtask.heading,
+    });
+    const order = () =>
+      within(list)
+        .getAllByRole("checkbox")
+        .map((box) => box.getAttribute("aria-label"));
+    expect(order()).toEqual([
+      messages.subtask.toggleLabel("低"),
+      messages.subtask.toggleLabel("高"),
+      messages.subtask.toggleLabel("中"),
+    ]);
+    await user.selectOptions(
+      within(dialog).getByLabelText(messages.subtask.sort),
+      "deadline",
+    );
+    expect(order()).toEqual([
+      messages.subtask.toggleLabel("中"),
+      messages.subtask.toggleLabel("高"),
+      messages.subtask.toggleLabel("低"),
+    ]);
+    await user.selectOptions(
+      within(dialog).getByLabelText(messages.subtask.sort),
+      "priority",
+    );
+    expect(order()).toEqual([
+      messages.subtask.toggleLabel("高"),
+      messages.subtask.toggleLabel("中"),
+      messages.subtask.toggleLabel("低"),
+    ]);
+  });
+
   it("サブタスクがない詳細画面では専用の空状態を表示する", async () => {
     ready([task({ subtasks: [] })]);
     render(<App />);

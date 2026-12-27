@@ -4,6 +4,7 @@ export type SubtaskStatus = "todo" | "done";
 export type Priority = "high" | "medium" | "low";
 export type Filter = "all" | "overdue" | "active" | "today" | "doing" | "done";
 export type Sort = "deadline" | "priority";
+export type SubtaskSort = "created" | "deadline" | "priority";
 export type AssigneeFilter = "any" | "none" | string;
 /** 承認フローの状態。「申請」タグが付いたTODOだけが値を持つ。 */
 export type ApprovalStatus = "pending" | "approved" | "rejected";
@@ -251,6 +252,32 @@ export function nextDeadlineId(todos: Todo[], now: Date): string | null {
       next = todo;
   }
   return next?.id ?? null;
+}
+export function selectSubtasks(subtasks: Subtask[], sort: SubtaskSort) {
+  const ranks = { high: 0, medium: 1, low: 2 };
+  const deadlineRank = (s: Subtask) =>
+    s.deadline ? new Date(s.deadline).getTime() : Infinity;
+  const byCreated = (a: Subtask, b: Subtask) =>
+    a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+  return [...subtasks].sort((a, b) => {
+    if (sort === "priority") {
+      const priorityOrder = ranks[a.priority] - ranks[b.priority];
+      if (priorityOrder) return priorityOrder;
+      const aDue = deadlineRank(a),
+        bDue = deadlineRank(b);
+      if (aDue !== bDue) return aDue < bDue ? -1 : 1;
+      return byCreated(a, b);
+    }
+    if (sort === "deadline") {
+      const aDue = deadlineRank(a),
+        bDue = deadlineRank(b);
+      if (aDue !== bDue) return aDue < bDue ? -1 : 1;
+      const priorityOrder = ranks[a.priority] - ranks[b.priority];
+      if (priorityOrder) return priorityOrder;
+      return byCreated(a, b);
+    }
+    return byCreated(a, b);
+  });
 }
 export function selectTodos(
   todos: Todo[],

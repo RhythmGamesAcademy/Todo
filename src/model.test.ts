@@ -3,12 +3,13 @@ import {
   calendarUrl,
   cleanTags,
   isOverdue,
+  selectSubtasks,
   selectTodos,
   toDateInput,
 } from "./model";
 import { messages } from "./messages";
 import { nextDeadlineId } from "./model";
-import type { Todo } from "./model";
+import type { Subtask, Todo } from "./model";
 const now = new Date("2026-10-18T12:00:00+09:00");
 const make = (
   id: string,
@@ -269,5 +270,76 @@ describe("cleanTags", () => {
       tags: ["あ".repeat(20)],
       error: null,
     });
+  });
+});
+
+describe("サブタスクの並べ替え", () => {
+  const makeSubtask = (id: string, extra: Partial<Subtask> = {}): Subtask => ({
+    id,
+    title: id,
+    status: "todo",
+    priority: "medium",
+    deadline: null,
+    createdAt: "2026-10-18T00:00:00.000Z",
+    updatedAt: "2026-10-18T00:00:00.000Z",
+    memos: [],
+    ...extra,
+  });
+  const ids = (
+    subtasks: Subtask[],
+    sort: Parameters<typeof selectSubtasks>[1],
+  ) => selectSubtasks(subtasks, sort).map((subtask) => subtask.id);
+
+  it("作成順は作成日時の昇順で、同時刻はID順にする", () => {
+    const list = [
+      makeSubtask("b", { createdAt: "2026-10-18T00:00:02.000Z" }),
+      makeSubtask("a2", { createdAt: "2026-10-18T00:00:01.000Z" }),
+      makeSubtask("a1", { createdAt: "2026-10-18T00:00:01.000Z" }),
+    ];
+    expect(ids(list, "created")).toEqual(["a1", "a2", "b"]);
+    // 元配列は変更しない。
+    expect(list.map((subtask) => subtask.id)).toEqual(["b", "a2", "a1"]);
+  });
+
+  it("期限順は期限が近い順で、期限なしを最後にし、同じ期限は優先度順にする", () => {
+    const list = [
+      makeSubtask("none", { priority: "high" }),
+      makeSubtask("late", {
+        priority: "high",
+        deadline: "2026-10-30T00:00:00.000Z",
+      }),
+      makeSubtask("soon-low", {
+        priority: "low",
+        deadline: "2026-10-20T00:00:00.000Z",
+      }),
+      makeSubtask("soon-high", {
+        priority: "high",
+        deadline: "2026-10-20T00:00:00.000Z",
+      }),
+    ];
+    expect(ids(list, "deadline")).toEqual([
+      "soon-high",
+      "soon-low",
+      "late",
+      "none",
+    ]);
+  });
+
+  it("優先度順は高い順で、同じ優先度は期限が近い順にする", () => {
+    const list = [
+      makeSubtask("low", { priority: "low" }),
+      makeSubtask("high-none", { priority: "high" }),
+      makeSubtask("medium", { priority: "medium" }),
+      makeSubtask("high-soon", {
+        priority: "high",
+        deadline: "2026-10-20T00:00:00.000Z",
+      }),
+    ];
+    expect(ids(list, "priority")).toEqual([
+      "high-soon",
+      "high-none",
+      "medium",
+      "low",
+    ]);
   });
 });

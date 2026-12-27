@@ -1059,6 +1059,7 @@ input[type="checkbox"] {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 15px;
   margin-top: 19px;
 }
@@ -1070,6 +1071,10 @@ input[type="checkbox"] {
 .status-control .field-label {
   margin: 0;
   font-size: 12px;
+  white-space: nowrap;
+}
+.detail-controls > .button {
+  margin-left: auto;
 }
 .status-select {
   min-width: 124px;
@@ -1086,7 +1091,24 @@ input[type="checkbox"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.subtask-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-left: auto;
+}
+.sort-wrap.subtask-sort {
+  gap: 6px;
+}
+.sort-wrap.subtask-sort select {
+  min-height: 34px;
+  padding: 6px 9px;
+  border-radius: 10px;
 }
 .subtasks-title {
   display: flex;
@@ -1750,6 +1772,32 @@ input[type="checkbox"] {
     left: 50%;
   }
 }
+@media (max-width: 640px) {
+  .list-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: stretch;
+    gap: 9px;
+  }
+  .list-controls .sort-wrap {
+    min-width: 0;
+  }
+  .list-controls .sort-wrap select {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    min-height: 44px;
+    padding: 10px 8px;
+  }
+  .list-controls .layout-switch {
+    grid-column: 1 / -1;
+  }
+  .layout-switch button {
+    flex: 1;
+    min-height: 40px;
+  }
+}
 @media (max-width: 480px) {
   .sidebar {
     padding-inline: 17px;
@@ -1962,6 +2010,33 @@ input[type="checkbox"] {
   .toast {
     font-size: 11px;
     gap: 7px;
+  }
+}
+@media (max-width: 360px) {
+  .topbar {
+    padding: 0 10px 7px;
+    gap: 6px;
+  }
+  .brand-name {
+    font-size: 18px;
+  }
+  .header-tools {
+    gap: 5px;
+  }
+  .clock time {
+    font-size: 14px;
+  }
+  .subtask-controls {
+    width: 100%;
+  }
+  .subtask-sort {
+    flex: 1 1 120px;
+  }
+  .subtask-sort select {
+    width: 100%;
+  }
+  .subtask-add {
+    flex: 1 1 140px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

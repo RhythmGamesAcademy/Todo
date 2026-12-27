@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
   AlertCircle,
+  ArrowDownUp,
   ArrowUpRight,
   CalendarDays,
   Check,
@@ -34,6 +35,7 @@ import {
   MAX_TAG_LENGTH,
   PRIORITY,
   REQUEST_TAG,
+  selectSubtasks,
   STATUS,
   TAG_TEMPLATES,
   toDateInput,
@@ -45,6 +47,7 @@ import type {
   Subtask,
   SubtaskDraft,
   SubtaskPatch,
+  SubtaskSort,
   Todo,
   TodoDraft,
 } from "./model";
@@ -1115,12 +1118,17 @@ export function TodoDetail({
   const [pendingReveals, setPendingReveals] = useState(0);
   const [editingSubtaskId, setEditingSubtaskId] = useState<string | "new">("");
   const [subtaskFormDirty, setSubtaskFormDirty] = useState(false);
+  const [subtaskSort, setSubtaskSort] = useState<SubtaskSort>("created");
   const [subtaskMemos, setSubtaskMemos] = useState<Record<string, string>>({});
   const [subtaskPosting, setSubtaskPosting] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
   );
   const composer = useRef<HTMLTextAreaElement>(null);
   const previousNotes = useRef(todo.notes.length);
+  const visibleSubtasks = useMemo(
+    () => selectSubtasks(todo.subtasks, subtaskSort),
+    [todo.subtasks, subtaskSort],
+  );
   const timelineCount = useMemo(
     () => computeEntries(activities, todo.notes, users).length,
     [activities, todo.notes, users],
@@ -1362,15 +1370,41 @@ export function TodoDetail({
               )}
             </span>
           </div>
-          {editingSubtaskId === "" && (
-            <button
-              className="button button-secondary subtask-add"
-              onClick={() => setEditingSubtaskId("new")}
-            >
-              <Plus size={16} />
-              {messages.subtask.add}
-            </button>
-          )}
+          <div className="subtask-controls">
+            {todo.subtasks.length > 0 && (
+              <div className="sort-wrap subtask-sort">
+                <ArrowDownUp size={15} aria-hidden="true" />
+                <label htmlFor="subtask-sort">{messages.subtask.sort}</label>
+                <select
+                  id="subtask-sort"
+                  aria-label={messages.subtask.sort}
+                  value={subtaskSort}
+                  onChange={(e) =>
+                    setSubtaskSort(e.target.value as SubtaskSort)
+                  }
+                >
+                  <option value="created">
+                    {messages.subtask.createdOrder}
+                  </option>
+                  <option value="deadline">
+                    {messages.subtask.deadlineOrder}
+                  </option>
+                  <option value="priority">
+                    {messages.subtask.priorityOrder}
+                  </option>
+                </select>
+              </div>
+            )}
+            {editingSubtaskId === "" && (
+              <button
+                className="button button-secondary subtask-add"
+                onClick={() => setEditingSubtaskId("new")}
+              >
+                <Plus size={16} />
+                {messages.subtask.add}
+              </button>
+            )}
+          </div>
         </div>
         {editingSubtaskId === "new" && (
           <SubtaskForm
@@ -1381,8 +1415,8 @@ export function TodoDetail({
           />
         )}
         {todo.subtasks.length > 0 && (
-          <ul className="subtask-list">
-            {todo.subtasks.map((subtask) => {
+          <ul className="subtask-list" aria-label={messages.subtask.heading}>
+            {visibleSubtasks.map((subtask) => {
               const subtaskDeadline = subtask.deadline
                 ? dateText(subtask.deadline, true)
                 : messages.todo.noDeadline;
