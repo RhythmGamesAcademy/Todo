@@ -129,7 +129,7 @@ Afferent/Efferent 数は `map_codebase.py` の `modules` 出力からの転記�
 - (root files) と cloud が互いに import する(script modules 出力: (root files) imports cloud、cloud imports (root files))。cloud の api 依存は型 import のみ(api/src/app.ts:4-23 が src/model と src/cloud/types の型を import、module 出力では api → cloud)。
 - 定数が同一の値・規約で二重定義されている: `REQUEST_TAG="申請"` / `MAX_TAGS=5` / `MAX_TAG_LENGTH=20` が src/model.ts:10-13 と api/src/domain.ts:4-7 にあり、双方に「揃える」旨のコメント(src/model.ts:10、api/src/domain.ts:4)。類似の補助として src/model.ts:331-334 に `cleanTags`(UI 用)と `parseTags`(API 用)の同一規則コメント。
 - API v1 が保たない境界の性質はコードに明記: client.ts:「API v1 は呼び出し元を認証しないため、現在のセッションの userId を本文に添える」(client.ts:21)、トークン不一致のセッションには userId を付けない(client.ts:23-31)。
-- レートリミットはインメモリ・固定窓、`MAX_KEYS=10_000`、計数はインスタンス単位でベストエフォートという条件をレートリミット自身のコメントが宣言(api/src/rate-limit.ts:3-10,27)。
+- レートリミットはインメモリ・固定窓、`MAX_KEYS=10_000`、計数はインスタンス単位でベストエフォートという条件をレートリミット自身のコメントが宣言(api/src/rate-limit.ts:3-10,27)。上限値は `RATE_LIMITS`(api/src/app.ts)に集約し、IPバックストップ1200回/分、リスト作成10回/分/IP、参加30回/分/トークン、アップロード30回/分/トークン(3経路合計)、書き込み120回/分/トークン(全書き込み経路合計)、revision 300回/分/トークン、状態取得240回/分/トークン、添付URL取得120回/分/トークン。
 - artifacts/ は AGENTS.md に「無視される作業領域」と記載されているが、実際には git 管理下で 4 つの .mjs を含み(`git ls-files artifacts` = check-object-storage/presign-check/storage-test/vercel-env-sync.mjs、上記で確認)、presign-check.mjs が fetch(records 統合 signals)と api モジュールへの依存(script)を持つ。
 - docs/use-discord-cdn.md(存在: root の docs 一覧)と db/migrations/006_remove_discord_storage.sql(存在: db/migrations 一覧)は、かつての Discord CDN 保存先が撤去されたことの痕跡。vercel.json:9 の CSP は現在 `https://*.neon.tech` を許可している。
 - 同期はポーリングのみ: useBoard.ts:34 `POLL_INTERVAL_MS = 5000`(WebSocket/SSE はコードに見つからず)。非表示タブでは `visibilitychange` で停止し、再表示時に即時同期する。

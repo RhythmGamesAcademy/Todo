@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import type { Context } from "hono";
+import type { Context, Next } from "hono";
 import type {
   Attachment,
   Note,
@@ -233,6 +233,28 @@ export const MAX_TODOS_PER_LIST = 300;
 export const MAX_SUBTASKS_PER_TODO = 50;
 export const MAX_MEMOS_PER_TODO = 200;
 export const MAX_SUBTASK_MEMOS_PER_SUBTASK = 200;
+// API の利用上限(回/分)。2026-12 時点の実測(3リスト・最大7人/リスト、
+// 書き込みピーク6行/分、同期は5秒ごとで1タブ12回/分)をもとに、
+// 正常操作を妨げず未認証の乱造や大量アップロードを抑える値にしている。
+// 同期間隔(useBoard.ts の POLL_INTERVAL_MS)を変える場合は見直すこと。
+export const RATE_LIMITS = {
+  /** 全API共通のIP単位バックストップ。 */
+  ipBackstop: 1_200,
+  /** 未認証のリスト作成。実績3件/62日。 */
+  listCreate: 10,
+  /** 参加。最大7人/リスト。 */
+  join: 30,
+  /** 添付アップロード3経路の合計。1ファイル=1リクエスト。 */
+  upload: 30,
+  /** 作成・更新・削除・承認・却下・復元・既読の合計。実績ピーク6行/分。 */
+  write: 120,
+  /** revision ポーリング。5秒間隔なら1タブ12回/分(常時表示25タブ相当)。 */
+  revision: 300,
+  /** リスト全体の取得。14タブで更新が続く最悪ケース(約182回/分)を収容。 */
+  state: 240,
+  /** 添付の署名付きURL取得。 */
+  attachmentUrl: 120,
+} as const;
 const ISO_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
 // UUID 以外の文字列を uuid 列と比較すると Postgres が 22P02 で落ちるため、
@@ -352,9 +374,8 @@ export function createApp({
   const app = new Hono();
 
   // 認証済み呼び出し元の概念が無いため、期限付きトークンを持つ人全員が
-  // 書き込める。無制限の行/バイト書き込みを避けるため、リスト作成・参加と
-  // アップロード3経路に短期集中の上限を置く(監査 M-003)。上限は緩めにして
-  // 正常操作は妨げない。Vercel Firewall(ダッシュボード)が大元の防御。
+  // 書き込める。短期集中の上限を置き(監査 M-003/M-004)、上限値は
+  // RATE_LIMITS に集約する。Vercel Firewall(ダッシュボード)が大元の防御。
   const perIp = (scope: string, max: number) =>
     rateLimit({ scope, max, windowMs: 60_000, key: clientIp });
   const perToken = (scope: string, max: number) =>
@@ -364,37 +385,65 @@ export function createApp({
       windowMs: 60_000,
       key: (c) => c.req.param("token") || clientIp(c),
     });
-  // リスト作成と参加は未認証(トークン不要)なのでIPで絞る。
-  app.use("/api/lists", perIp("list-create", 120));
-  app.use("/api/lists/:token/join", perToken("join", 120));
-  // アップロードは3経路とも1ファイル=1リクエスト。
-  app.use(
+
+  // 全APIのIP単位バックストップ。トークンを変えながらの連打も抑える。
+  app.use("/api/*", perIp("ip-backstop", RATE_LIMITS.ipBackstop));
+  // リスト作成は未認証(トークン不要)なのでIPで絞る。
+  app.use("/api/lists", perIp("list-create", RATE_LIMITS.listCreate));
+  app.use("/api/lists/:token/join", perToken("join", RATE_LIMITS.join));
+
+  // アップロードは3経路とも1ファイル=1リクエスト。1つのバケットを共有し、
+  // 3経路合計で制限する。
+  const uploadLimit = perToken("upload", RATE_LIMITS.upload);
+  for (const path of [
     "/api/lists/:token/todos/:todoId/attachments",
-    perToken("upload", 120),
-  );
-  app.use(
     "/api/lists/:token/todos/:todoId/memos/with-attachment",
-    perToken("upload", 120),
-  );
-  app.use(
     "/api/lists/:token/todos/:todoId/memos/:memoId/attachments",
-    perToken("upload", 120),
-  );
-  // 行作成も短期集中の上限を置く(監査 2026-11-08 M-004)。
-  app.use("/api/lists/:token/todos", perToken("todo-create", 120));
-  app.use(
+  ])
+    app.use(path, uploadLimit);
+
+  // 作成・更新・削除・承認・却下・復元・既読は経路をまたいで合計120回/分。
+  // 書き込みごとに別バケットへ分散されないよう、同じミドルウェアを使う。
+  const writeLimit = perToken("write", RATE_LIMITS.write);
+  for (const path of [
+    "/api/lists/:token/users/:id",
+    "/api/lists/:token/todos",
+    "/api/lists/:token/todos/:id",
+    "/api/lists/:token/todos/:id/approve",
+    "/api/lists/:token/todos/:id/reject",
+    "/api/lists/:token/todos/:id/restore",
+    "/api/lists/:token/todos/:id/memos",
     "/api/lists/:token/todos/:todoId/subtasks",
-    perToken("subtask-create", 120),
-  );
-  app.use("/api/lists/:token/todos/:id/memos", perToken("memo-create", 120));
-  app.use(
-    "/api/lists/:token/todos/:todoId/memos/with-attachment",
-    perToken("memo-create", 120),
-  );
-  app.use(
+    "/api/lists/:token/todos/:todoId/subtasks/:subtaskId",
     "/api/lists/:token/todos/:todoId/subtasks/:subtaskId/memos",
-    perToken("memo-create", 120),
+    "/api/lists/:token/attachments/:id",
+    "/api/lists/:token/notifications/read",
+  ])
+    app.use(path, writeLimit);
+
+  // ポーリング用の revision 確認と、変更時のみ取得するリスト全体を分ける。
+  // revision が軽いので多め、重い state 取得は別枠で抑える。
+  app.use(
+    "/api/lists/:token/revision",
+    perToken("revision", RATE_LIMITS.revision),
   );
+  const stateLimit = perToken("state", RATE_LIMITS.state);
+  app.use(
+    "/api/lists/:token/attachments/:id/url",
+    perToken("attachment-url", RATE_LIMITS.attachmentUrl),
+  );
+
+  // /api/lists/:token は GET が状態取得、PATCH/DELETE が書き込みで枠が違う。
+  // ルート定義にミドルウェアを挟むと Hono のパス型推論が弱まるため、
+  // ここでメソッドを見て適用先を振り分ける。
+  const onlyMethods =
+    (methods: readonly string[], middleware: ReturnType<typeof rateLimit>) =>
+    async (c: Context, next: Next) => {
+      if (!methods.includes(c.req.method)) return next();
+      return middleware(c, next);
+    };
+  app.use("/api/lists/:token", onlyMethods(["GET"], stateLimit));
+  app.use("/api/lists/:token", onlyMethods(["PATCH", "DELETE"], writeLimit));
 
   const findList = async (token: string): Promise<ListRow | null> => {
     const [list] = rowsOf<ListRow>(

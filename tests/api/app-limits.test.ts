@@ -487,11 +487,53 @@ describe("行数上限(監査 M-004)", () => {
   });
 });
 
-describe("行作成のレート制限(監査 M-004)", () => {
-  it("TODO作成は同一トークンで短時間に上限回を超えると429になる", async () => {
-    const app = createApp(
-      makeStubDb({ todos: 0, subtasks: 0, memos: 0, subtaskMemos: 0 }),
-    );
+describe("APIの利用上限", () => {
+  const zeroCounts: RowCounts = {
+    todos: 0,
+    subtasks: 0,
+    memos: 0,
+    subtaskMemos: 0,
+  };
+
+  // レート制限の検証用。ハンドラが静かに終わるよう、既知の取得だけ空/固定を返す。
+  const makeAllowAllDb = () => {
+    const sql = ((strings: TemplateStringsArray) => {
+      const text = strings.join("?").replace(/\s+/g, " ");
+      const result = (rows: unknown[]) => ({
+        rows,
+        rowCount: rows.length,
+        command: "SELECT",
+      });
+      if (text.includes("FROM public.lists WHERE token"))
+        return Promise.resolve(
+          result([
+            { id: LIST_ID, title: "リスト", webhook_url: null, revision: "1" },
+          ]),
+        );
+      if (text.includes("FROM public.lists WHERE id"))
+        return Promise.resolve(result([{ revision: "1" }]));
+      if (text.includes("SELECT id FROM public.users WHERE list_id"))
+        return Promise.resolve(result([{ id: "user-1" }]));
+      return Promise.resolve(result([]));
+    }) as unknown as Sql;
+    const transact: Transact = async () => [];
+    const transactGuarded: TransactGuarded = async () => true;
+    return { sql, transact, transactGuarded };
+  };
+
+  const jsonPost = (
+    app: ReturnType<typeof createApp>,
+    path: string,
+    body: unknown = {},
+  ) =>
+    app.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("書き込みは経路をまたいで合計120回/分に制限される", async () => {
+    const app = createApp(makeStubDb(zeroCounts));
     let created = 0;
     let lastStatus = 0;
     for (let i = 0; i < 121; i += 1) {
@@ -502,6 +544,115 @@ describe("行作成のレート制限(監査 M-004)", () => {
     }
     expect(created).toBe(120);
     expect(lastStatus).toBe(429);
+
+    // 上限はTODO作成だけでなく、別の書き込み経路でも共有される。
+    expect(
+      (
+        await jsonPost(app, `/api/lists/${TOKEN}/notifications/read`, {
+          userId: "user-1",
+        })
+      ).status,
+    ).toBe(429);
+    // 読み取り系は書き込みの上限に巻き込まれない。
+    expect((await app.request(`/api/lists/${TOKEN}/revision`)).status).toBe(
+      200,
+    );
+  });
+
+  it("リスト作成は同一IPで10回/分までで、別IPは通る", async () => {
+    const app = createApp(makeAllowAllDb());
+    const body = { title: "リスト", name: "あき" };
+    for (let i = 0; i < 10; i += 1) {
+      expect((await jsonPost(app, "/api/lists", body)).status).toBe(201);
+    }
+    const limited = await jsonPost(app, "/api/lists", body);
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(
+      (
+        await app.request("/api/lists", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-for": "203.0.113.9",
+          },
+          body: JSON.stringify(body),
+        })
+      ).status,
+    ).toBe(201);
+  });
+
+  it("参加は同一トークンで30回/分まで", async () => {
+    const app = createApp(makeAllowAllDb());
+    for (let i = 0; i < 30; i += 1) {
+      expect(
+        (await jsonPost(app, `/api/lists/${TOKEN}/join`, { name: "あき" }))
+          .status,
+      ).toBe(200);
+    }
+    expect(
+      (await jsonPost(app, `/api/lists/${TOKEN}/join`, { name: "あき" }))
+        .status,
+    ).toBe(429);
+  });
+
+  it("アップロードは3経路合計で30回/分", async () => {
+    const app = createApp(makeAllowAllDb());
+    const paths = [
+      `/api/lists/${TOKEN}/todos/${TODO_ID}/attachments`,
+      `/api/lists/${TOKEN}/todos/${TODO_ID}/memos/with-attachment`,
+      `/api/lists/${TOKEN}/todos/${TODO_ID}/memos/44444444-4444-4444-4444-444444444444/attachments`,
+    ];
+    // 先頭2経路で合計30回。ハンドラはTODO未検出の404を返すが計数される。
+    for (let i = 0; i < 15; i += 1) {
+      expect((await jsonPost(app, paths[0])).status).toBe(404);
+      expect((await jsonPost(app, paths[1])).status).toBe(404);
+    }
+    // 3経路目は1回も通していないが、同じバケットを使うので429になる。
+    expect((await jsonPost(app, paths[2])).status).toBe(429);
+  });
+
+  it("revision は300回/分まで", async () => {
+    const app = createApp(makeAllowAllDb());
+    const path = `/api/lists/${TOKEN}/revision`;
+    for (let i = 0; i < 300; i += 1) {
+      expect((await app.request(path)).status).toBe(200);
+    }
+    expect((await app.request(path)).status).toBe(429);
+  });
+
+  it("リスト全体の取得は240回/分まで", async () => {
+    const app = createApp(makeAllowAllDb());
+    const path = `/api/lists/${TOKEN}`;
+    for (let i = 0; i < 240; i += 1) {
+      expect((await app.request(path)).status).toBe(200);
+    }
+    expect((await app.request(path)).status).toBe(429);
+  });
+
+  it("添付URL取得は120回/分まで", async () => {
+    const app = createApp(makeAllowAllDb());
+    const path = `/api/lists/${TOKEN}/attachments/${TODO_ID}/url`;
+    for (let i = 0; i < 120; i += 1) {
+      expect((await app.request(path)).status).toBe(404);
+    }
+    expect((await app.request(path)).status).toBe(429);
+  });
+
+  it("全APIのIPバックストップは1200回/分", async () => {
+    const app = createApp(makeAllowAllDb());
+    const headers = { "x-forwarded-for": "198.51.100.7" };
+    // トークンを毎回変えてトークン単位の上限を避け、IP単位だけで数える。
+    for (let i = 0; i < 1200; i += 1) {
+      const res = await app.request(`/api/lists/tok-${i}/revision`, {
+        headers,
+      });
+      expect(res.status).toBe(200);
+    }
+    const limited = await app.request("/api/lists/tok-over/revision", {
+      headers,
+    });
+    expect(limited.status).toBe(429);
   });
 });
 
