@@ -1496,6 +1496,21 @@ export function TodoDetail({
                           {messages.subtask.memoSend}
                         </button>
                       </form>
+                      {subtask.memos.length > 0 && (
+                        <ul
+                          className="subtask-memo-list"
+                          aria-label={messages.subtask.memo}
+                        >
+                          {subtask.memos.map((memo) => (
+                            <li key={memo.id}>
+                              <p>{memo.text}</p>
+                              <time dateTime={memo.createdAt}>
+                                {dateText(memo.createdAt)}
+                              </time>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </>
                   )}
                 </li>

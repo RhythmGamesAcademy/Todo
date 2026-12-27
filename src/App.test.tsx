@@ -12,6 +12,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import { messages } from "./messages";
+import { dateText } from "./model";
 import type { Subtask, Todo, TodoDraft } from "./model";
 
 // ヘッダーと空状態の両方が同じ作成操作を提示し得るため、main 内の最初の1つを使う。
@@ -547,6 +548,10 @@ describe("利用者の操作", () => {
         "確認済み",
       ),
     );
+    const memoList = within(row()).getByRole("list", {
+      name: messages.subtask.memo,
+    });
+    expect(within(memoList).getByText("確認済み")).toBeTruthy();
     await user.click(
       within(row()).getByRole("checkbox", {
         name: messages.subtask.toggleLabel("資料を確認する"),
@@ -595,6 +600,29 @@ describe("利用者の操作", () => {
     await waitFor(() =>
       expect(board.removeSubtask).toHaveBeenCalledWith("task", "subtask-1"),
     );
+  });
+
+  it("保存済みのサブタスクメモを本文と日時付きで表示する", async () => {
+    const createdAt = "2026-10-19T03:04:00.000Z";
+    ready([
+      task({
+        subtasks: [
+          subtask({
+            memos: [{ id: "memo-a", text: "確認済みのメモ", createdAt }],
+          }),
+        ],
+      }),
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(
+      screen.getByRole("button", { name: "授業の課題の詳細を開く" }),
+    );
+    const list = screen.getByRole("list", { name: messages.subtask.memo });
+    expect(within(list).getByText("確認済みのメモ")).toBeTruthy();
+    const time = list.querySelector("time");
+    expect(time?.getAttribute("dateTime")).toBe(createdAt);
+    expect(time?.textContent).toBe(dateText(createdAt));
   });
 
   it("サブタスクの完了数をカードに表示し、0件では表示しない", () => {
