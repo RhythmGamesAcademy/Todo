@@ -8,7 +8,7 @@
 
 ## Summary
 
-共有TODOリスト「ひとつずつ(hitotsuzutsu)」。React 19 + TypeScript + Vite + Tailwind の静的SPA(クライアント)と、Hono + Vercel Functions のAPI(サーバ)の2系統で構成される。状態の唯一の保存先はサーバ側の Neon(Lakebase Postgres)で、フロントは 3 秒ごとのリビジョン差分ポーリングで同期する。セッション(list token + userId)のみ localStorage(`hitotsuzutsu.session.v1`)に置く。添付ファイルは Neon Object Storage(S3互換)に保存し、15 分期限の署名付き URL で配信する。API v1 はパスの token で対象リストを特定し、userId はリクエスト本文でクライアントが申告する。CI(Actions)は PR→mainと直接 push に対して `npm test` + `npm run build` を実行し、main への push は Vercel の Git 統合でそのままデプロイされる。
+共有TODOリスト「ひとつずつ(hitotsuzutsu)」。React 19 + TypeScript + Vite + Tailwind の静的SPA(クライアント)と、Hono + Vercel Functions のAPI(サーバ)の2系統で構成される。状態の唯一の保存先はサーバ側の Neon(Lakebase Postgres)で、フロントは 5 秒ごとのリビジョン差分ポーリングで同期する（非表示タブでは停止し、再表示時に即時同期）。セッション(list token + userId)のみ localStorage(`hitotsuzutsu.session.v1`)に置く。添付ファイルは Neon Object Storage(S3互換)に保存し、15 分期限の署名付き URL で配信する。API v1 はパスの token で対象リストを特定し、userId はリクエスト本文でクライアントが申告する。CI(Actions)は PR→mainと直接 push に対して `npm test` + `npm run build` を実行し、main への push は Vercel の Git 統合でそのままデプロイされる。
 
 ## Structure
 
@@ -54,7 +54,7 @@ vercel.json     /api/* の rewrite とセキュリティヘッダ(CSP 等)
 | Component | Files | Location | Script module | Imported by (afferent) | Imports (efferent) | Responsibility |
 |-----------|-------|----------|---------------|------------------------|--------------------|----------------|
 | アプリ シェルとドメイン | src/main.tsx, App.tsx, ui.tsx, model.ts, messages.ts, storage.ts, DataPanel.tsx | src/ 直下のファイル群 | (root files) | 6(cloud, completion, components, e2e, notifications, screens) | 5(cloud, completion, components, notifications, screens) | 画面構成・状態ハンドリング、TODO ドメイン型と選択関数(model.ts)、日本語 UI 文言(messages.ts、551 行)、一時的な UI 状態(storage.ts の `todo:layout`) |
-| クラウド同期 | src/cloud/(client, useBoard, session, types, parse, export)11 ファイル | src/cloud/ | cloud | 5((root files), api, e2e, notifications, screens) | 1((root files)) | REST クライアント(client.ts)、3 秒ポーリングの Board フェーズ管理(useBoard.ts:33 `POLL_INTERVAL_MS = 3000`)、localStorage セッション(session.ts)、応答の検証(parse.ts)、エクスポート生成(export.ts、DataPanel から使用) |
+| クラウド同期 | src/cloud/(client, useBoard, session, types, parse, export)11 ファイル | src/cloud/ | cloud | 5((root files), api, e2e, notifications, screens) | 1((root files)) | REST クライアント(client.ts)、5 秒ポーリングの Board フェーズ管理(useBoard.ts:34 `POLL_INTERVAL_MS = 5000`)、localStorage セッション(session.ts)、応答の検証(parse.ts)、エクスポート生成(export.ts、DataPanel から使用) |
 | 共有UIコンポーネント | src/components/(AttachmentList/Preview/Uploader, FileAttachment, TodoLayoutIcon, TodoNavigation, TodoStatusBadge, VideoPlayer) | src/components/ | components | 2((root files), screens) | 1((root files)) | ナビゲーション・ステータス・添付系の部品 |
 | 完了アニメーション | src/completion/ 18 ファイル(SeaLion, AnimationSession, geometry, queue など) | src/completion/ | completion | 1((root files)) | 1((root files)) | 完了時の演出。App から useCompletionQueue と CompletedCelebration/Notice で利用(App.tsx:48-50) |
 | 画面 | src/screens/(LoginScreen, ManageScreen, Timeline) | src/screens/ | screens | 1((root files)) | 3((root files), cloud, components) | 参加/作成(LoginScreen)、リスト・メンバー管理と共有URL生成(ManageScreen.tsx:37-42)、変更履歴(Timeline) |
@@ -78,7 +78,7 @@ Afferent/Efferent 数は `map_codebase.py` の `modules` 出力からの転記�
 
 ### ボード同期(ポーリング)
 1. src/App.tsx:85 — `useBoard(currentSession, onSessionLost)`
-2. src/cloud/useBoard.ts:142-154 — 初回 `fetchState(token, userId)`; :156-168 — 3 秒ごとに `fetchRevision`(client.ts:118 `GET /api/lists/:token/revision`)で差分検知し、revision が進んでいれば `fetchState` で全体を取得。古い応答は revision 比較で破棄(:147,:162)
+2. src/cloud/useBoard.ts:142-154 — 初回 `fetchState(token, userId)`; 5 秒ごとに `fetchRevision`(client.ts:118 `GET /api/lists/:token/revision`)で差分検知し、revision が進んでいれば `fetchState` で全体を取得。非表示タブでは `visibilitychange` でポーリングを止め、再表示時に即時同期する。古い応答は revision 比較で破棄
 3. src/cloud/client.ts:108 — `GET /api/lists/:token?userId=` を fetch;
 4. api/src/app.ts — Hono ルートが `lists/todos/subtasks/notes/users` 等を SQL で読む(sql.ts:35-38 経由)
 5. src/cloud/parse.ts — `parseCloudState` が応答を検証して `CloudState`(src/cloud/types.ts:60-67)
@@ -132,7 +132,7 @@ Afferent/Efferent 数は `map_codebase.py` の `modules` 出力からの転記�
 - レートリミットはインメモリ・固定窓、`MAX_KEYS=10_000`、計数はインスタンス単位でベストエフォートという条件をレートリミット自身のコメントが宣言(api/src/rate-limit.ts:3-10,27)。
 - artifacts/ は AGENTS.md に「無視される作業領域」と記載されているが、実際には git 管理下で 4 つの .mjs を含み(`git ls-files artifacts` = check-object-storage/presign-check/storage-test/vercel-env-sync.mjs、上記で確認)、presign-check.mjs が fetch(records 統合 signals)と api モジュールへの依存(script)を持つ。
 - docs/use-discord-cdn.md(存在: root の docs 一覧)と db/migrations/006_remove_discord_storage.sql(存在: db/migrations 一覧)は、かつての Discord CDN 保存先が撤去されたことの痕跡。vercel.json:9 の CSP は現在 `https://*.neon.tech` を許可している。
-- 同期はポーリングのみ: useBoard.ts:33 `POLL_INTERVAL_MS = 3000`(WebSocket/SSE はコードに見つからず)。
+- 同期はポーリングのみ: useBoard.ts:34 `POLL_INTERVAL_MS = 5000`(WebSocket/SSE はコードに見つからず)。非表示タブでは `visibilitychange` で停止し、再表示時に即時同期する。
 - 最大ファイル: api/src/app.ts 1,682 行、src/ui.tsx 1,650 行(`wc -l` より)。両者は root と cloud/components をつなぐ中心的な実装位置。
 - テストもモジュール構成に沿って配置: src/・api/・e2e/ に計 74 の .test ファイル群(script tree by_extension .ts 45 等)と最新の分が src/cloud/parse.useBoard などの対置(tests sit beside modules、AGENTS.md の記載と一致)。
 - ローカル API は 127.0.0.1 に限定(api/dev.ts:21-28、コメントは監査 L-004 を引用); E2E はモックAPIで DB なしで動く(e2e/mockApi.ts:1-5、src/cloud/parse.ts の検証と SESSION_KEY を使い回す:6)。

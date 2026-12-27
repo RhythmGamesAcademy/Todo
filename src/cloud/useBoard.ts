@@ -31,7 +31,7 @@ import {
 import type { Session } from "./session";
 import type { CloudState, TodoPatch } from "./types";
 
-export const POLL_INTERVAL_MS = 3000;
+export const POLL_INTERVAL_MS = 5000;
 
 export type Board =
   | { phase: "login"; sessionError?: string }
@@ -172,17 +172,41 @@ export function useBoard(
       }
     };
 
+    let timer: number | undefined;
+    const stopPolling = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    };
+    const startPolling = () => {
+      if (cancelled || timer !== undefined) return;
+      timer = window.setInterval(() => {
+        void tick();
+      }, POLL_INTERVAL_MS);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        stopPolling();
+        return;
+      }
+      // 非表示中の変更をすぐ反映してから、通常の間隔で監視を再開する。
+      void tick();
+      startPolling();
+    };
+
     reloadRef.current = load;
     polling = false;
     revision = -1;
     setBoard({ phase: "loading" });
     void load();
-    const timer = window.setInterval(() => {
-      void tick();
-    }, POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (document.visibilityState === "hidden") stopPolling();
+    else startPolling();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopPolling();
     };
   }, [token, userId, name]);
 

@@ -88,10 +88,21 @@ const renderBoard = (session: Session | null = me) => {
   return { ...view, lost };
 };
 
+let visibilityState: DocumentVisibilityState = "visible";
+const setVisibility = (state: DocumentVisibilityState) => {
+  visibilityState = state;
+  document.dispatchEvent(new Event("visibilitychange"));
+};
+
 beforeEach(() => {
   window.localStorage.clear();
   writeSession(me);
   vi.useFakeTimers();
+  visibilityState = "visible";
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => visibilityState,
+  });
 });
 
 afterEach(() => {
@@ -235,6 +246,73 @@ describe("useBoard の初期化", () => {
 });
 
 describe("revision ポーリング", () => {
+  const revisionCalls = (mock: ReturnType<typeof installFetch>) =>
+    mock.mock.calls.filter(([url]) => String(url).endsWith("/revision")).length;
+
+  it("5秒ごとに revision を確認する", async () => {
+    const mock = installFetch((url) => ({
+      body: String(url).endsWith("/revision") ? { revision: 1 } : makeState(1),
+    }));
+    const { result } = renderBoard();
+    await flush();
+    expect(result.current.phase).toBe("ready");
+
+    expect(POLL_INTERVAL_MS).toBe(5000);
+    await advance(POLL_INTERVAL_MS - 1);
+    expect(revisionCalls(mock)).toBe(0);
+    await advance(1);
+    expect(revisionCalls(mock)).toBe(1);
+    await advance(POLL_INTERVAL_MS);
+    expect(revisionCalls(mock)).toBe(2);
+  });
+
+  it("非表示タブではポーリングを止め、再表示時に即時同期して再開する", async () => {
+    let revision = 1;
+    let current = makeState(1);
+    const mock = installFetch((url) =>
+      String(url).endsWith("/revision")
+        ? { body: { revision } }
+        : { body: current },
+    );
+    const { result } = renderBoard();
+    await flush();
+    expect(result.current.phase).toBe("ready");
+
+    act(() => setVisibility("hidden"));
+    await advance(POLL_INTERVAL_MS * 3);
+    expect(revisionCalls(mock)).toBe(0);
+
+    revision = 2;
+    current = makeState(2);
+    act(() => setVisibility("visible"));
+    await flush();
+    expect(revisionCalls(mock)).toBe(1);
+    expect(stateFetches(mock)).toBe(2);
+    if (result.current.phase !== "ready") throw new Error("not ready");
+    expect(result.current.state.list.revision).toBe(2);
+
+    await advance(POLL_INTERVAL_MS);
+    expect(revisionCalls(mock)).toBe(2);
+  });
+
+  it("最初から非表示のタブでは初回取得だけ行い、再表示までポーリングしない", async () => {
+    visibilityState = "hidden";
+    const mock = installFetch((url) => ({
+      body: String(url).endsWith("/revision") ? { revision: 1 } : makeState(1),
+    }));
+    const { result } = renderBoard();
+    await flush();
+    expect(result.current.phase).toBe("ready");
+    expect(stateFetches(mock)).toBe(1);
+
+    await advance(POLL_INTERVAL_MS * 3);
+    expect(revisionCalls(mock)).toBe(0);
+
+    act(() => setVisibility("visible"));
+    await flush();
+    expect(revisionCalls(mock)).toBe(1);
+  });
+
   it("revision が増えたら state を取り直す", async () => {
     let revision = 1;
     let current = makeState(1);
