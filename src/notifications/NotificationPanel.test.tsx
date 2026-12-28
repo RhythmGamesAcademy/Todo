@@ -74,6 +74,27 @@ describe("NotificationPanel", () => {
     ).toBeTruthy();
   });
 
+  it("担当者への割り当て通知は「担当者に追加しました」と表示する", () => {
+    render(
+      <NotificationPanel
+        notifications={[
+          notification({
+            kind: "todo.assigned",
+            userId: "user-2",
+            body: "既存のTODO",
+          }),
+        ]}
+        users={[me, other]}
+        meId={me.id}
+      />,
+    );
+    expect(screen.getByText("はるが担当者に追加しました")).toBeTruthy();
+    expect(screen.getByText("既存のTODO")).toBeTruthy();
+    expect(
+      screen.queryByText("新しいTODOを作りました", { exact: false }),
+    ).toBeNull();
+  });
+
   it("自分が操作者だったときの表示は「自分」に置き換わる", () => {
     render(
       <NotificationPanel

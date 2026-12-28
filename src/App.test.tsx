@@ -1437,3 +1437,91 @@ describe("管理画面", () => {
     );
   });
 });
+
+describe("通知", () => {
+  it("担当者に追加された通知を未読件数として出し、開くと既読にする", async () => {
+    const markNotificationsRead = vi.fn(async () => {});
+    ready([task()], { markNotificationsRead });
+    setBoard({
+      ...board,
+      state: {
+        ...board.state,
+        notifications: [
+          {
+            id: "notification-1",
+            todoId: "task",
+            userId: "other",
+            kind: "todo.assigned",
+            body: "授業の課題",
+            createdAt: "2026-10-20T00:00:00.000Z",
+          },
+        ],
+      },
+    });
+    render(<App />);
+    const bell = screen.getByRole("button", {
+      name: messages.notifications.openLabel(1),
+    });
+    expect(within(bell).getByText("1")).toBeTruthy();
+
+    fireEvent.click(bell);
+
+    expect(markNotificationsRead).toHaveBeenCalledTimes(1);
+    const panel = screen.getByRole("list", {
+      name: messages.notifications.title,
+    });
+    expect(within(panel).getByText("佐藤が担当者に追加しました")).toBeTruthy();
+    expect(within(panel).getByText("授業の課題")).toBeTruthy();
+    expect(
+      within(panel).queryByText("新しいTODOを作りました", { exact: false }),
+    ).toBeNull();
+  });
+
+  it("既読時刻より後の通知だけを未読として数える", () => {
+    const notification = (id: string, createdAt: string) => ({
+      id,
+      todoId: "task",
+      userId: "other",
+      kind: "todo.assigned" as const,
+      body: "授業の課題",
+      createdAt,
+    });
+    ready([task()]);
+    setBoard({
+      ...board,
+      state: {
+        ...board.state,
+        users: defaultUsers.map((user) =>
+          user.id === "me"
+            ? { ...user, notificationReadAt: "2026-10-21T00:00:00.000Z" }
+            : user,
+        ),
+        notifications: [
+          notification("old", "2026-10-20T00:00:00.000Z"),
+          notification("new", "2026-10-22T00:00:00.000Z"),
+        ],
+      },
+    });
+    render(<App />);
+    expect(
+      screen.getByRole("button", { name: messages.notifications.openLabel(1) }),
+    ).toBeTruthy();
+
+    cleanup();
+    setBoard({
+      ...board,
+      state: {
+        ...board.state,
+        users: defaultUsers.map((user) =>
+          user.id === "me"
+            ? { ...user, notificationReadAt: "2026-10-23T00:00:00.000Z" }
+            : user,
+        ),
+      },
+    });
+    render(<App />);
+    expect(
+      screen.getByRole("button", { name: messages.notifications.openLabel(0) }),
+    ).toBeTruthy();
+  });
+});

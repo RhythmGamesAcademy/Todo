@@ -186,7 +186,7 @@ export const messages = {
     empty: "通知はまだありません",
     mention: (name: string | null) => (name ?? "誰か") + "がメンションしました",
     assigned: (name: string | null) =>
-      (name ?? "誰か") + "が新しいTODOを作りました",
+      (name ?? "誰か") + "が担当者に追加しました",
     approved: (name: string | null) =>
       (name ?? "誰か") + "が申請を承認しました",
     rejected: (name: string | null) =>

@@ -19,6 +19,8 @@ describeDb("共有リストAPI", () => {
 
   const getState = async () =>
     await (await app.request(`/api/lists/${token}`)).json();
+  const getStateAs = async (userId: string) =>
+    await (await app.request(`/api/lists/${token}?userId=${userId}`)).json();
   const postTodo = (body: Record<string, unknown>) =>
     app.request(`/api/lists/${token}/todos`, {
       method: "POST",
@@ -455,6 +457,87 @@ describeDb("共有リストAPI", () => {
       yuki.userId,
       takeshi.userId,
     ]);
+  });
+
+  it("担当者への通知は宛先のuserIdで取得したときだけ返り、既読にしても履歴は残る", async () => {
+    const join = async (name: string) => {
+      const res = await app.request(`/api/lists/${token}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as { userId: string };
+    };
+    const sakura = await join("さくら");
+    const kenta = await join("けんた");
+
+    // 作成時にさくらを担当者に指定し、あとからPATCHでけんたを追加する。
+    const created = await postTodo({
+      title: "通知の宛先",
+      status: "todo",
+      priority: "medium",
+      assigneeIds: [sakura.userId],
+      userId: creatorId,
+    });
+    expect(created.status).toBe(201);
+    const id = ((await created.json()) as { id: string }).id;
+    const patched = await patchTodo(id, {
+      assigneeIds: [sakura.userId, kenta.userId],
+      userId: creatorId,
+    });
+    expect(patched.status).toBe(200);
+
+    const notificationsFor = async (userId: string) =>
+      (
+        (await getStateAs(userId)).notifications as Array<{
+          todoId: string | null;
+          userId: string | null;
+          kind: string;
+          body: string | null;
+        }>
+      ).filter((notification) => notification.todoId === id);
+
+    expect(await notificationsFor(sakura.userId)).toEqual([
+      expect.objectContaining({
+        todoId: id,
+        userId: creatorId,
+        kind: "todo.assigned",
+        body: "通知の宛先",
+      }),
+    ]);
+    expect(await notificationsFor(kenta.userId)).toEqual([
+      expect.objectContaining({
+        todoId: id,
+        userId: creatorId,
+        kind: "todo.assigned",
+        body: "通知の宛先",
+      }),
+    ]);
+    expect(await notificationsFor(creatorId)).toEqual([]);
+    expect(
+      (
+        (await getState()).notifications as Array<{ todoId: string | null }>
+      ).filter((notification) => notification.todoId === id),
+    ).toEqual([]);
+
+    const beforeRead = await getStateAs(sakura.userId);
+    expect(
+      beforeRead.users.find((user: { id: string }) => user.id === sakura.userId)
+        .notificationReadAt,
+    ).toBeNull();
+    const read = await app.request(`/api/lists/${token}/notifications/read`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userId: sakura.userId }),
+    });
+    expect(read.status).toBe(200);
+    const afterRead = await getStateAs(sakura.userId);
+    expect(
+      afterRead.users.find((user: { id: string }) => user.id === sakura.userId)
+        .notificationReadAt,
+    ).not.toBeNull();
+    expect(await notificationsFor(sakura.userId)).toHaveLength(1);
   });
 
   it("同一TODOへの連続PATCHは両方200で後勝ちになる", async () => {
