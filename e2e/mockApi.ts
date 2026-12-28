@@ -31,6 +31,16 @@ export interface MockTodoSeed {
   notes?: Array<{ id: string; text: string; userId?: string | null }>;
 }
 
+interface MockNotification {
+  id: string;
+  todoId: string | null;
+  recipientId: string;
+  actorId: string | null;
+  kind: Notification["kind"];
+  body: string | null;
+  createdAt: string;
+}
+
 interface Board {
   id: string;
   title: string;
@@ -39,7 +49,7 @@ interface Board {
   todos: Map<string, CloudTodo>;
   trash: Map<string, CloudTodo>;
   activities: Activity[];
-  notifications: Notification[];
+  notifications: MockNotification[];
 }
 
 const DRAFT_KEYS = [
@@ -94,7 +104,7 @@ const pushNotification = (
   board.notifications.push({
     id: nextId("notification"),
     todoId,
-    userId: recipientId,
+    recipientId,
     actorId,
     kind,
     body,
@@ -158,13 +168,24 @@ export class MockApi {
     return { token, me };
   }
 
-  snapshot(board: Board): CloudState {
+  snapshot(board: Board, viewerId: string | null): CloudState {
     return {
       list: { id: board.id, title: board.title, revision: board.revision },
       users: board.users,
       todos: [...board.todos.values()],
       activities: [...board.activities],
-      notifications: [...board.notifications],
+      // API と同じく、宛先の userId を指定したときだけ自分宛の通知を返す。
+      // 応答の userId は宛先ではなく操作者。
+      notifications: board.notifications
+        .filter((notification) => notification.recipientId === viewerId)
+        .map((notification) => ({
+          id: notification.id,
+          todoId: notification.todoId,
+          userId: notification.actorId,
+          kind: notification.kind,
+          body: notification.body,
+          createdAt: notification.createdAt,
+        })),
     };
   }
 
@@ -234,7 +255,8 @@ export class MockApi {
     }
     if (!first) {
       if (method === "GET") {
-        await json(200, this.snapshot(board));
+        const viewerId = new URL(request.url()).searchParams.get("userId");
+        await json(200, this.snapshot(board, viewerId));
         return;
       }
       if (method === "PATCH") {
@@ -580,9 +602,6 @@ export class MockApi {
       return;
     }
     (user as CloudUser).notificationReadAt = nowIso();
-    board.notifications = board.notifications.filter(
-      (notification) => notification.userId !== userId,
-    );
     board.revision++;
     await ok();
   }
