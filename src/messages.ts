@@ -367,6 +367,12 @@ export const messages = {
     webhookSaved: "Webhookを更新しました",
     membersTitle: "メンバー",
     memberNameLabel: (name: string) => name + "の名前",
+    memberDiscordLabel: (name: string) => name + "のDiscordユーザーID",
+    discordPlaceholder: "DiscordユーザーID（数字）",
+    discordSave: "Discord IDを保存",
+    discordHelp:
+      "DiscordユーザーIDを設定すると、このメンバーがTODOの担当に割り当てられたとき、RGA_AssistantがDiscordでメンションします。空にすると解除します。",
+    discordSaved: "DiscordユーザーIDを更新しました",
     assignedCount: (count: number) => count + "件担当",
     joinedAt: "参加日",
     you: "あなた",

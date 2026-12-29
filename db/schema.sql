@@ -16,6 +16,8 @@ CREATE TABLE users (
   name        TEXT NOT NULL,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
   notification_read_at TIMESTAMPTZ,
+  -- RGA_Assistant が担当割り当て時にメンションする Discord ユーザーID。
+  discord_user_id TEXT,
   UNIQUE (list_id, name)
 );
 

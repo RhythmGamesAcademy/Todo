@@ -64,6 +64,8 @@ const optionalString = (x: unknown): x is string | null | undefined =>
   x === undefined || nullableString(x);
 const ISO_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+// Discord のユーザーID（snowflake）。API と同じ17〜19桁の数字だけを受け付ける。
+const DISCORD_USER_ID = /^\d{17,19}$/;
 const daysInMonth = (year: number, month: number) =>
   month === 2
     ? year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
@@ -120,6 +122,12 @@ function validateUser(value: unknown, ids: Set<string>): void {
       value.notificationReadAt === undefined ||
       value.notificationReadAt === null ||
       isIsoTimestamp(value.notificationReadAt)
+    ) ||
+    !(
+      value.discordUserId === undefined ||
+      value.discordUserId === null ||
+      (typeof value.discordUserId === "string" &&
+        DISCORD_USER_ID.test(value.discordUserId))
     )
   )
     return fail();

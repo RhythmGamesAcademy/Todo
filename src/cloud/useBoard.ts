@@ -24,6 +24,7 @@ import {
   sendMemo,
   sendMemoWithAttachment,
   sendSubtaskMemo,
+  setUserDiscordId as setUserDiscordIdApi,
   updateListSettings as updateListSettingsApi,
   uploadMemoAttachment,
   uploadTodoAttachment,
@@ -64,6 +65,11 @@ export type BoardActions = {
   }) => Promise<void>;
   removeBoard: () => Promise<void>;
   renameMember: (id: string, name: string) => Promise<void>;
+  /** メンバーのDiscordユーザーIDを設定する。null で解除。 */
+  setMemberDiscordId: (
+    id: string,
+    discordUserId: string | null,
+  ) => Promise<void>;
   removeMember: (id: string) => Promise<void>;
   setAssignees: (id: string, assigneeIds: string[]) => Promise<void>;
   approveTodo: (id: string) => Promise<void>;
@@ -343,6 +349,11 @@ export function useBoard(
       run((current) => renameUser(current, id, nextName)),
     [run],
   );
+  const setMemberDiscordId = useCallback(
+    (id: string, discordUserId: string | null) =>
+      run((current) => setUserDiscordIdApi(current, id, discordUserId)),
+    [run],
+  );
   const removeMember = useCallback(
     (id: string) => run((current) => removeUser(current, id)),
     [run],
@@ -435,6 +446,7 @@ export function useBoard(
     updateBoardSettings,
     removeBoard,
     renameMember,
+    setMemberDiscordId,
     removeMember,
     setAssignees,
     approveTodo,

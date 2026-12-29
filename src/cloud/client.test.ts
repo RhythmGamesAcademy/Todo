@@ -17,6 +17,7 @@ import {
   patchSubtask,
   rejectTodo,
   renameList,
+  setUserDiscordId,
   updateListSettings,
   sendMemo,
   sendSubtaskMemo,
@@ -314,6 +315,27 @@ describe("呼び出し元の userId", () => {
     });
   });
 
+  it("setUserDiscordId は PATCH で discordUserId と userId を送る", async () => {
+    writeSession(session);
+    const mock = stubFetch({ body: { revision: 7 } });
+
+    await setUserDiscordId("tok-1", "user-2", "123456789012345678");
+    expect(mock.mock.calls[0][0]).toBe("/api/lists/tok-1/users/user-2");
+    expect(mock.mock.calls[0][1]?.method).toBe("PATCH");
+    expect(bodyOf(mock)).toEqual({
+      discordUserId: "123456789012345678",
+      userId: "user-1",
+    });
+    vi.unstubAllGlobals();
+
+    const clearMock = stubFetch({ body: { revision: 8 } });
+    await setUserDiscordId("tok-1", "user-2", null);
+    expect(bodyOf(clearMock)).toEqual({
+      discordUserId: null,
+      userId: "user-1",
+    });
+  });
+
   it("別リストのセッションなら userId を送らない", async () => {
     writeSession({ token: "tok-other", userId: "user-1", name: "あき" });
     const mock = stubFetch({ body: { revision: 4 } });
@@ -390,7 +412,9 @@ describe("リスト設定更新", () => {
     writeSession({ token: "tok-1", userId: "user-1", name: "あき" });
     const mock = stubFetch({ body: { revision: 5 } });
 
-    await updateListSettings("tok-1", { webhookUrl: "https://example.com/hook" });
+    await updateListSettings("tok-1", {
+      webhookUrl: "https://example.com/hook",
+    });
 
     expect(mock.mock.calls[0][0]).toBe("/api/lists/tok-1");
     expect(mock.mock.calls[0][1]?.method).toBe("PATCH");

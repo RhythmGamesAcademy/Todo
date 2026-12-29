@@ -820,6 +820,12 @@ export default function App() {
             onRenameMember={(id, name) =>
               act(() => board.renameMember(id, name))
             }
+            onSetMemberDiscordId={async (id, discordUserId) =>
+              act(async () => {
+                await board.setMemberDiscordId(id, discordUserId);
+                setToast({ message: messages.manage.discordSaved });
+              })
+            }
             onRemoveMember={(id) => act(() => board.removeMember(id))}
             onSessionLost={onSessionLost}
             onNotify={(message) => setToast({ message })}

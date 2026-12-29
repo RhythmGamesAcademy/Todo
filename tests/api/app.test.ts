@@ -757,7 +757,11 @@ describeDb("共有リストAPI", () => {
       body: JSON.stringify({ name: "みおこ", userId: creatorId }),
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ userId: mio.userId, name: "みおこ" });
+    expect(await res.json()).toEqual({
+      userId: mio.userId,
+      name: "みおこ",
+      discordUserId: null,
+    });
 
     const state = await getState();
     expect(
@@ -777,6 +781,85 @@ describeDb("共有リストAPI", () => {
       before: "みお",
       after: "みおこ",
     });
+  });
+
+  it("メンバーのDiscordユーザーIDを設定・解除でき、名前は変えず履歴を増やさない", async () => {
+    const joined = await app.request(`/api/lists/${token}/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "りん" }),
+    });
+    const rin = (await joined.json()) as { userId: string };
+    const before = await getState();
+
+    const saved = await app.request(`/api/lists/${token}/users/${rin.userId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        discordUserId: "123456789012345678",
+        userId: creatorId,
+      }),
+    });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({
+      userId: rin.userId,
+      name: "りん",
+      discordUserId: "123456789012345678",
+    });
+    let state = await getState();
+    expect(
+      state.users.find((user: { id: string }) => user.id === rin.userId)
+        .discordUserId,
+    ).toBe("123456789012345678");
+    expect(
+      state.users.find((user: { id: string }) => user.id === rin.userId).name,
+    ).toBe("りん");
+    expect(state.list.revision).toBeGreaterThan(before.list.revision);
+    expect(state.activities).toHaveLength(before.activities.length);
+
+    const noop = await app.request(`/api/lists/${token}/users/${rin.userId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ discordUserId: "123456789012345678" }),
+    });
+    expect(noop.status).toBe(200);
+
+    const invalid = await app.request(
+      `/api/lists/${token}/users/${rin.userId}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ discordUserId: "not-a-discord-id" }),
+      },
+    );
+    expect(invalid.status).toBe(400);
+
+    const cleared = await app.request(
+      `/api/lists/${token}/users/${rin.userId}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ discordUserId: null, userId: creatorId }),
+      },
+    );
+    expect(cleared.status).toBe(200);
+    expect(await cleared.json()).toEqual({
+      userId: rin.userId,
+      name: "りん",
+      discordUserId: null,
+    });
+    state = await getState();
+    expect(
+      state.users.find((user: { id: string }) => user.id === rin.userId)
+        .discordUserId,
+    ).toBeNull();
+
+    const empty = await app.request(`/api/lists/${token}/users/${rin.userId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(empty.status).toBe(400);
   });
 
   it("メンバー削除は担当TODOの担当配列から除き、履歴とメモのuserIdをNULLで残す", async () => {
@@ -1605,7 +1688,10 @@ describeDb("添付のリスト予算", () => {
   it("todo作成時に webhook が設定されていれば dispatch する", async () => {
     const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       fetchCalls.push({ url: String(input), init });
       return new Response("ok", { status: 200 });
     }) as typeof fetch;
@@ -1636,15 +1722,27 @@ describeDb("添付のリスト予算", () => {
       const todoBody = (await todoRes.json()) as { id: string };
 
       await new Promise((r) => setTimeout(r, 50));
-      const hookCall = fetchCalls.find((c) => c.url === "https://example.com/hook");
+      const hookCall = fetchCalls.find(
+        (c) => c.url === "https://example.com/hook",
+      );
       expect(hookCall).toBeTruthy();
       expect(hookCall?.init?.method).toBe("POST");
       const payload = JSON.parse(String(hookCall?.init?.body));
       expect(payload.event).toBe("todo.created");
-      expect(payload.list).toEqual({ id: expect.any(String), title: "Webhook dispatch" });
+      expect(payload.list).toEqual({
+        id: expect.any(String),
+        title: "Webhook dispatch",
+      });
       expect(payload.list).not.toHaveProperty("token");
       expect(payload.todo.id).toBe(todoBody.id);
       expect(payload.todo.title).toBe("Webhook対象");
+      expect(payload.users).toEqual([
+        expect.objectContaining({
+          id: expect.any(String),
+          name: "あき",
+          discordUserId: null,
+        }),
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -1653,7 +1751,10 @@ describeDb("添付のリスト予算", () => {
   it("todo更新時に webhook が設定されていれば dispatch する", async () => {
     const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
     const originalFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       fetchCalls.push({ url: String(input), init });
       return new Response("ok", { status: 200 });
     }) as typeof fetch;
@@ -1726,6 +1827,14 @@ describeDb("添付のリスト予算", () => {
           { field: "status", before: "todo", after: "doing" },
         ]),
       );
+      expect(payload.addedAssigneeIds).toEqual([]);
+      expect(payload.users).toEqual([
+        expect.objectContaining({
+          id: actorId,
+          name: "あき",
+          discordUserId: null,
+        }),
+      ]);
 
       const callsBeforeNoop = fetchCalls.length;
       await app.request(`/api/lists/${updateToken}/todos/${todoBody.id}`, {
@@ -1735,6 +1844,104 @@ describeDb("添付のリスト予算", () => {
       });
       await new Promise((r) => setTimeout(r, 50));
       expect(fetchCalls.length).toBe(callsBeforeNoop);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("担当者追加の webhook には追加された担当者IDだけとDiscordユーザーIDを含む", async () => {
+    const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      fetchCalls.push({ url: String(input), init });
+      return new Response("ok", { status: 200 });
+    }) as typeof fetch;
+    try {
+      const created = await app.request("/api/lists", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Webhook assign", name: "あき" }),
+      });
+      const { token: assignToken } = (await created.json()) as {
+        token: string;
+      };
+      await app.request(`/api/lists/${assignToken}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ webhookUrl: "https://example.com/hook" }),
+      });
+      const state = (await (
+        await app.request(`/api/lists/${assignToken}`)
+      ).json()) as { users: Array<{ id: string }> };
+      const actorId = state.users[0].id;
+
+      const joined = await app.request(`/api/lists/${assignToken}/join`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "たろう" }),
+      });
+      const assignee = (await joined.json()) as { userId: string };
+      const linked = await app.request(
+        `/api/lists/${assignToken}/users/${assignee.userId}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            discordUserId: "123456789012345678",
+            userId: actorId,
+          }),
+        },
+      );
+      expect(linked.status).toBe(200);
+
+      const todoRes = await app.request(`/api/lists/${assignToken}/todos`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title: "担当者追加対象",
+          status: "todo",
+          priority: "medium",
+          assigneeIds: [actorId],
+          userId: actorId,
+        }),
+      });
+      const todoBody = (await todoRes.json()) as { id: string };
+      const patchRes = await app.request(
+        `/api/lists/${assignToken}/todos/${todoBody.id}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            assigneeIds: [actorId, assignee.userId],
+            userId: actorId,
+          }),
+        },
+      );
+      expect(patchRes.status).toBe(200);
+
+      await new Promise((r) => setTimeout(r, 50));
+      const updateCall = fetchCalls.find((c) => {
+        if (c.url !== "https://example.com/hook") return false;
+        const payload = JSON.parse(String(c.init?.body));
+        return payload.event === "todo.updated";
+      });
+      expect(updateCall).toBeTruthy();
+      const payload = JSON.parse(String(updateCall?.init?.body));
+      // 以前から担当している actor は含めず、追加された担当者IDだけを送る。
+      expect(payload.addedAssigneeIds).toEqual([assignee.userId]);
+      expect(payload.todo.assigneeIds).toEqual([actorId, assignee.userId]);
+      expect(payload.users).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: assignee.userId,
+            name: "たろう",
+            discordUserId: "123456789012345678",
+          }),
+        ]),
+      );
     } finally {
       globalThis.fetch = originalFetch;
     }

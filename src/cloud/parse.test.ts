@@ -413,6 +413,18 @@ describe("parseCloudState", () => {
     reject(broken((s) => (s.users[0].notificationReadAt = "not-a-date")));
   });
 
+  it("メンバーの discordUserId は省略・null・17〜19桁の数字を許す", () => {
+    const state = validState();
+    (state.users[0] as { discordUserId?: string | null }).discordUserId =
+      "123456789012345678";
+    (state.users[1] as { discordUserId?: string | null }).discordUserId = null;
+    expect(() => parseCloudState(state)).not.toThrow();
+    reject(broken((s) => (s.users[0].discordUserId = "abc")));
+    reject(broken((s) => (s.users[0].discordUserId = "1234567890123456")));
+    reject(broken((s) => (s.users[0].discordUserId = "12345678901234567890")));
+    reject(broken((s) => (s.users[0].discordUserId = 123456789012345678)));
+  });
+
   it("TODO単位とメモ単位の添付を検証して返す", () => {
     const state = validState();
     state.todos[0].attachments = [validAttachment()];
@@ -486,22 +498,50 @@ describe("parseCloudState", () => {
 
   it("webhookUrl は省略・文字列を受け入れ、空文字も許容する", () => {
     expect(
-      parseCloudState(broken((s) => { delete s.list.webhookUrl; })).list.webhookUrl,
+      parseCloudState(
+        broken((s) => {
+          delete s.list.webhookUrl;
+        }),
+      ).list.webhookUrl,
     ).toBeUndefined();
     expect(
-      parseCloudState(broken((s) => { s.list.webhookUrl = "https://example.com/hook"; })).list.webhookUrl,
+      parseCloudState(
+        broken((s) => {
+          s.list.webhookUrl = "https://example.com/hook";
+        }),
+      ).list.webhookUrl,
     ).toBe("https://example.com/hook");
     expect(
-      parseCloudState(broken((s) => { s.list.webhookUrl = ""; })).list.webhookUrl,
+      parseCloudState(
+        broken((s) => {
+          s.list.webhookUrl = "";
+        }),
+      ).list.webhookUrl,
     ).toBe("");
   });
 
   it("webhookUrl が文字列でない、または長すぎると拒否する", () => {
-    reject(broken((s) => { s.list.webhookUrl = null; }));
-    reject(broken((s) => { s.list.webhookUrl = 123; }));
-    reject(broken((s) => { s.list.webhookUrl = "a".repeat(2001); }));
+    reject(
+      broken((s) => {
+        s.list.webhookUrl = null;
+      }),
+    );
+    reject(
+      broken((s) => {
+        s.list.webhookUrl = 123;
+      }),
+    );
+    reject(
+      broken((s) => {
+        s.list.webhookUrl = "a".repeat(2001);
+      }),
+    );
     expect(
-      parseCloudState(broken((s) => { s.list.webhookUrl = "a".repeat(2000); })).list.webhookUrl,
+      parseCloudState(
+        broken((s) => {
+          s.list.webhookUrl = "a".repeat(2000);
+        }),
+      ).list.webhookUrl,
     ).toBe("a".repeat(2000));
   });
 });

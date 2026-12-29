@@ -27,6 +27,7 @@ import {
   computeActivities,
   extractMentions,
   generateToken,
+  parseDiscordUserId,
   parseTags,
   REQUEST_TAG,
   sameIds,
@@ -67,6 +68,7 @@ interface UserRow {
   name: string;
   created_at: unknown;
   notification_read_at: unknown;
+  discord_user_id: string | null;
 }
 
 const toTextArray = (value: unknown): string[] => {
@@ -110,6 +112,7 @@ interface TodoRecordRow extends TodoRow {
 interface UserRefRow {
   id: string;
   name: string;
+  discord_user_id: string | null;
 }
 
 interface MemoRow {
@@ -460,7 +463,7 @@ export function createApp({
   ): Promise<UserRefRow | null> => {
     if (!UUID.test(userId)) return null;
     const [user] = rowsOf<UserRefRow>(
-      await sql`SELECT id, name FROM public.users WHERE list_id = ${listId} AND id = ${userId}`,
+      await sql`SELECT id, name, discord_user_id FROM public.users WHERE list_id = ${listId} AND id = ${userId}`,
     );
     return user ?? null;
   };
@@ -896,6 +899,23 @@ export function createApp({
     return url.toString();
   };
 
+  // Webhook 受信側が担当者の表示名・DiscordユーザーIDを解決できるよう、
+  // リストのメンバー一覧を添える（トークンは含めない）。
+  const listWebhookUsers = async (listId: string) => {
+    const users = rowsOf<{
+      id: string;
+      name: string;
+      discord_user_id: string | null;
+    }>(
+      await sql`SELECT id, name, discord_user_id FROM public.users WHERE list_id = ${listId} ORDER BY created_at, id`,
+    );
+    return users.map((user) => ({
+      id: user.id,
+      name: user.name,
+      discordUserId: user.discord_user_id ?? null,
+    }));
+  };
+
   const dispatchWebhook = async (
     webhookUrl: string | null | undefined,
     event: string,
@@ -963,10 +983,11 @@ export function createApp({
     const body = await readJson(c);
     const hasTitle = body.title !== undefined;
     const hasWebhookUrl = body.webhookUrl !== undefined;
-    if (!hasTitle && !hasWebhookUrl)
-      throw new ApiException(400, "no changes");
+    if (!hasTitle && !hasWebhookUrl) throw new ApiException(400, "no changes");
 
-    const nextTitle = hasTitle ? assertText(body.title, 120, "title") : list.title;
+    const nextTitle = hasTitle
+      ? assertText(body.title, 120, "title")
+      : list.title;
     const nextWebhookUrl = hasWebhookUrl
       ? normalizeWebhookUrl(body.webhookUrl)
       : list.webhook_url;
@@ -1067,29 +1088,46 @@ export function createApp({
     const user = await findUser(list.id, c.req.param("id"));
     if (!user) return notFound(c);
     const body = await readJson(c);
-    const name = assertText(body.name, 120, "name");
+    const hasName = body.name !== undefined;
+    const hasDiscordUserId = body.discordUserId !== undefined;
+    if (!hasName && !hasDiscordUserId)
+      throw new ApiException(400, "no changes");
+
+    const name = hasName ? assertText(body.name, 120, "name") : user.name;
+    const discordUserId = hasDiscordUserId
+      ? parseDiscordUserId(body.discordUserId)
+      : (user.discord_user_id ?? null);
     const userId = await readOptionalUserId(body, list.id);
 
-    if (name === user.name) return c.json({ userId: user.id, name });
+    const nameChanged = name !== user.name;
+    const discordChanged = discordUserId !== (user.discord_user_id ?? null);
+    if (!nameChanged && !discordChanged)
+      return c.json({ userId: user.id, name, discordUserId });
 
-    const [conflict] = rowsOf<{ id: string }>(
-      await sql`SELECT id FROM public.users WHERE list_id = ${list.id} AND name = ${name} AND id <> ${user.id}`,
-    );
-    if (conflict) throw new ApiException(409, "name already in use");
+    if (nameChanged) {
+      const [conflict] = rowsOf<{ id: string }>(
+        await sql`SELECT id FROM public.users WHERE list_id = ${list.id} AND name = ${name} AND id <> ${user.id}`,
+      );
+      if (conflict) throw new ApiException(409, "name already in use");
+    }
 
-    await transact([
-      sql`UPDATE public.users SET name = ${name} WHERE id = ${user.id} AND list_id = ${list.id}`,
-      addActivity(
-        list.id,
-        null,
-        userId,
-        "user.renamed",
-        "name",
-        user.name,
-        name,
-      ),
-    ]);
-    return c.json({ userId: user.id, name });
+    const statements: SqlCall[] = [
+      sql`UPDATE public.users SET name = ${name}, discord_user_id = ${discordUserId} WHERE id = ${user.id} AND list_id = ${list.id}`,
+    ];
+    if (nameChanged)
+      statements.push(
+        addActivity(
+          list.id,
+          null,
+          userId,
+          "user.renamed",
+          "name",
+          user.name,
+          name,
+        ),
+      );
+    await transact(statements);
+    return c.json({ userId: user.id, name, discordUserId });
   });
 
   app.delete("/api/lists/:token/users/:id", async (c) => {
@@ -1175,6 +1213,7 @@ export function createApp({
         approvalStatus,
         createdBy: userId,
       },
+      users: list.webhook_url ? await listWebhookUsers(list.id) : [],
       actorUserId: userId,
     });
     return c.json({ id }, 201);
@@ -1305,6 +1344,12 @@ export function createApp({
             ),
           );
     await transact(statements);
+    // 担当者の差分のうち新たに追加されたIDだけを送る。受信側はこれだけを
+    // メンション対象にし、以前から担当している人には再メンションしない。
+    const addedAssigneeIds =
+      patch.assigneeIds !== undefined
+        ? patch.assigneeIds.filter((id) => !before.assigneeIds.includes(id))
+        : [];
     await dispatchWebhook(list.webhook_url, "todo.updated", {
       list: { id: list.id, title: list.title },
       todo: {
@@ -1318,6 +1363,8 @@ export function createApp({
         tags: nextTags,
       },
       changes,
+      addedAssigneeIds,
+      users: list.webhook_url ? await listWebhookUsers(list.id) : [],
       actorUserId: userId,
     });
     return c.json({ revision: await readRevision(list.id) });
@@ -1889,7 +1936,7 @@ export function createApp({
       activitiesResult,
       notificationsResult,
     ] = await Promise.all([
-      sql`SELECT id, name, created_at, notification_read_at FROM public.users WHERE list_id = ${list.id} ORDER BY created_at, id`,
+      sql`SELECT id, name, created_at, notification_read_at, discord_user_id FROM public.users WHERE list_id = ${list.id} ORDER BY created_at, id`,
       todosQuery,
       sql`SELECT m.id, m.todo_id, m.user_id, m.body, m.created_at FROM public.memos m JOIN public.todos t ON t.id = m.todo_id WHERE t.list_id = ${list.id} AND t.deleted_at IS NULL ORDER BY m.created_at, m.id`,
       // 親TODOのソフト削除中は、復元までサブタスクも取得結果から隠す。
@@ -1984,6 +2031,7 @@ export function createApp({
         notificationReadAt: user.notification_read_at
           ? toIso(user.notification_read_at)
           : null,
+        discordUserId: user.discord_user_id ?? null,
       })),
       todos: rowsOf<TodoRow>(todosResult).map((todo): CloudTodo => ({
         ...toCloudTodo(todo),
@@ -2012,8 +2060,7 @@ export function createApp({
         .filter(
           (notification) =>
             !filteredTodoIds ||
-            (notification.todo_id &&
-              filteredTodoIds.has(notification.todo_id)),
+            (notification.todo_id && filteredTodoIds.has(notification.todo_id)),
         )
         .map((notification): Notification => ({
           id: notification.id,

@@ -14,6 +14,10 @@ export interface ManageScreenProps {
   onUpdateWebhook(url: string | null): Promise<boolean>;
   onRemoveList(): Promise<boolean>;
   onRenameMember(id: string, name: string): Promise<boolean>;
+  onSetMemberDiscordId(
+    id: string,
+    discordUserId: string | null,
+  ): Promise<boolean>;
   onRemoveMember(id: string): Promise<boolean>;
   onSessionLost(): void;
   onNotify(message: string): void;
@@ -29,6 +33,7 @@ export function ManageScreen({
   onUpdateWebhook,
   onRemoveList,
   onRenameMember,
+  onSetMemberDiscordId,
   onRemoveMember,
   onSessionLost,
   onNotify,
@@ -37,6 +42,9 @@ export function ManageScreen({
   const [title, setTitle] = useState(state.list.title);
   const [webhookUrl, setWebhookUrl] = useState(state.list.webhookUrl ?? "");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [discordDrafts, setDiscordDrafts] = useState<Record<string, string>>(
+    {},
+  );
   const shareUrl =
     window.location.origin +
     window.location.pathname +
@@ -53,9 +61,12 @@ export function ManageScreen({
   }, [state.list.webhookUrl]);
 
   const draftOf = (user: CloudUser) => drafts[user.id] ?? user.name;
+  const discordDraftOf = (user: CloudUser) =>
+    discordDrafts[user.id] ?? user.discordUserId ?? "";
+  const discordChanged = (user: CloudUser) =>
+    discordDraftOf(user).trim() !== (user.discordUserId ?? "");
   const titleChanged = title.trim() !== state.list.title && title.trim() !== "";
-  const webhookChanged =
-    webhookUrl.trim() !== (state.list.webhookUrl ?? "");
+  const webhookChanged = webhookUrl.trim() !== (state.list.webhookUrl ?? "");
 
   async function saveTitle(event: FormEvent) {
     event.preventDefault();
@@ -78,6 +89,20 @@ export function ManageScreen({
     if (!next || next === user.name) return;
     if (await onRenameMember(user.id, next)) {
       setDrafts((current) => {
+        const copy = { ...current };
+        delete copy[user.id];
+        return copy;
+      });
+    }
+  }
+
+  async function saveMemberDiscord(event: FormEvent, user: CloudUser) {
+    event.preventDefault();
+    const next = discordDraftOf(user).trim();
+    if (next === (user.discordUserId ?? "")) return;
+    const normalized = next === "" ? null : next;
+    if (await onSetMemberDiscordId(user.id, normalized)) {
+      setDiscordDrafts((current) => {
         const copy = { ...current };
         delete copy[user.id];
         return copy;
@@ -235,6 +260,39 @@ export function ManageScreen({
                       {messages.manage.save}
                     </button>
                   </form>
+                  <form
+                    className="manage-inline-form"
+                    onSubmit={(event) => saveMemberDiscord(event, user)}
+                  >
+                    <label
+                      className="sr-only"
+                      htmlFor={"manage-member-discord-" + user.id}
+                    >
+                      {messages.manage.memberDiscordLabel(user.name)}
+                    </label>
+                    <input
+                      id={"manage-member-discord-" + user.id}
+                      className="field"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={discordDraftOf(user)}
+                      placeholder={messages.manage.discordPlaceholder}
+                      maxLength={19}
+                      onChange={(event) =>
+                        setDiscordDrafts((current) => ({
+                          ...current,
+                          [user.id]: event.target.value,
+                        }))
+                      }
+                    />
+                    <button
+                      type="submit"
+                      className="button button-secondary"
+                      disabled={!discordChanged(user)}
+                    >
+                      {messages.manage.discordSave}
+                    </button>
+                  </form>
                   <div className="manage-member-meta">
                     {isSelf && (
                       <span className="manage-you">{messages.manage.you}</span>
@@ -264,6 +322,7 @@ export function ManageScreen({
             );
           })}
         </ul>
+        <p className="manage-help">{messages.manage.discordHelp}</p>
       </section>
       <section
         className="manage-section"

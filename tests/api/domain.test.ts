@@ -6,6 +6,7 @@ import {
   computeActivities,
   extractMentions,
   generateToken,
+  parseDiscordUserId,
   parseTags,
   toPgTextArray,
 } from "../../api/src/domain";
@@ -54,6 +55,42 @@ describe("assertText", () => {
     }
     expect(error).toBeInstanceOf(ApiException);
     expect((error as ApiException).status).toBe(400);
+  });
+});
+
+describe("parseDiscordUserId", () => {
+  it("17〜19桁の数字を前後の空白を除いて返す", () => {
+    expect(parseDiscordUserId(" 123456789012345678 ")).toBe(
+      "123456789012345678",
+    );
+    expect(parseDiscordUserId("1234567890123456789")).toBe(
+      "1234567890123456789",
+    );
+  });
+
+  it("null と空文字は未紐付けとして null を返す", () => {
+    expect(parseDiscordUserId(null)).toBeNull();
+    expect(parseDiscordUserId("")).toBeNull();
+    expect(parseDiscordUserId("   ")).toBeNull();
+  });
+
+  it("数字以外や桁数違いは400で拒否する", () => {
+    for (const value of [
+      "abc",
+      "1234567890123456",
+      "12345678901234567890",
+      "123456789012345678x",
+      123456789012345678,
+    ]) {
+      let error: unknown;
+      try {
+        parseDiscordUserId(value);
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(ApiException);
+      expect((error as ApiException).status).toBe(400);
+    }
   });
 });
 

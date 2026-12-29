@@ -66,6 +66,7 @@ function setup(overrides: Partial<ManageScreenProps> = {}) {
     onUpdateWebhook: vi.fn(async () => true),
     onRemoveList: vi.fn(async () => true),
     onRenameMember: vi.fn(async () => true),
+    onSetMemberDiscordId: vi.fn(async () => true),
     onRemoveMember: vi.fn(async () => true),
     onSessionLost: vi.fn(),
     onNotify: vi.fn(),
@@ -106,6 +107,55 @@ describe("管理画面", () => {
       expect(props.onRenameMember).toHaveBeenCalledWith("other", "佐藤（改）"),
     );
     expect(props.onRenameMember).toHaveBeenCalledTimes(1);
+  });
+
+  it("メンバーのDiscordユーザーIDは変更したときだけ保存する", async () => {
+    const user = userEvent.setup();
+    const props = setup();
+    const row = memberRow("佐藤");
+    const input = within(row).getByLabelText(
+      messages.manage.memberDiscordLabel("佐藤"),
+    ) as HTMLInputElement;
+    const save = within(row).getByRole("button", {
+      name: messages.manage.discordSave,
+    });
+    expect(input.value).toBe("");
+    expect(save).toHaveProperty("disabled", true);
+
+    await user.type(input, "123456789012345678");
+    await user.click(save);
+    await waitFor(() =>
+      expect(props.onSetMemberDiscordId).toHaveBeenCalledWith(
+        "other",
+        "123456789012345678",
+      ),
+    );
+    expect(props.onSetMemberDiscordId).toHaveBeenCalledTimes(1);
+  });
+
+  it("メンバーのDiscordユーザーIDを空にすると null で解除する", async () => {
+    const user = userEvent.setup();
+    const props = setup({
+      state: {
+        ...state,
+        users: [me, { ...other, discordUserId: "123456789012345678" }],
+      },
+    });
+    const row = memberRow("佐藤");
+    const input = within(row).getByLabelText(
+      messages.manage.memberDiscordLabel("佐藤"),
+    ) as HTMLInputElement;
+    expect(input.value).toBe("123456789012345678");
+    const save = within(row).getByRole("button", {
+      name: messages.manage.discordSave,
+    });
+    expect(save).toHaveProperty("disabled", true);
+
+    await user.clear(input);
+    await user.click(save);
+    await waitFor(() =>
+      expect(props.onSetMemberDiscordId).toHaveBeenCalledWith("other", null),
+    );
   });
 
   it("リスト名は変更したときだけ renameList に渡す", async () => {

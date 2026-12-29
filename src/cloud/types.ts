@@ -33,6 +33,8 @@ export interface CloudUser {
   createdAt: string;
   /** 通知パネルを最後に開いた時刻。これ以降の通知が未読。旧APIでは undefined。 */
   notificationReadAt?: string | null;
+  /** 担当割り当て時にメンションするDiscordユーザーID。未紐付けは null。旧APIでは undefined。 */
+  discordUserId?: string | null;
 }
 export type CloudTodo = Todo; // assigneeId を含む拡張済み Todo
 export type NotificationKind =

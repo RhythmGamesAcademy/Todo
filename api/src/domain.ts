@@ -89,6 +89,22 @@ export function toPgTextArray(tags: readonly string[]): string {
   );
 }
 
+/**
+ * Discord のユーザーID（snowflake、17〜19桁の数字）を検証する。
+ * null と空文字は紐付け解除として null を返す。
+ */
+const DISCORD_USER_ID = /^\d{17,19}$/;
+export function parseDiscordUserId(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string")
+    throw new ApiException(400, "discordUserId must be a string or null");
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (!DISCORD_USER_ID.test(trimmed))
+    throw new ApiException(400, "discordUserId must be a Discord user ID");
+  return trimmed;
+}
+
 export function assertText(value: unknown, max: number, field: string): string {
   if (typeof value !== "string")
     throw new ApiException(400, `${field} must be a string`);

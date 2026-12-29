@@ -311,6 +311,18 @@ export async function renameUser(
   );
 }
 
+/** メンバーに紐付けるDiscordユーザーIDを設定する。null で解除。 */
+export async function setUserDiscordId(
+  token: string,
+  id: string,
+  discordUserId: string | null,
+): Promise<void> {
+  await apiFetch<void>(
+    listPath(token) + "/users/" + encodeURIComponent(id),
+    jsonInit("PATCH", withCaller(token, { discordUserId })),
+  );
+}
+
 export async function removeUser(token: string, id: string): Promise<void> {
   await apiFetch<void>(
     listPath(token) + "/users/" + encodeURIComponent(id),
